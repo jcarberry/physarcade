@@ -11,30 +11,30 @@ const TUNE = {
   gravity: 500,
   trolleySpeed: 84, trolleyAccel: 140, trolleyBrake: 170,
   winchDown: 78, winchUp: 62, winchAccel: 260, winchMaxPull: 3.6,      // max pull in bare-claw weights before the winch stalls
-  slackMax: 24,                                                        // slack switch: stop paying out once this much is loose
-  airDrag: 0.16, spinDrag: 9, wireDrag: 0.5, wireBend: 130, wireStiff: 0.3,
-  jawSpeed: 1.9, jawTorque: 200000,
-  muGrip: 0.9, muBag: 0.45, muFloor: 0.6, muWall: 0.12, muMetal: 0.25, muIn: 0.3,
+  slackMax: 16,                                                        // slack switch: stop paying out once this much is loose
+  airDrag: 0.16, spinDrag: 9, wireDrag: 0.5, wireBend: 170, wireStiff: 0.3,
+  jawSpeed: 1.9, jawTorque: 155000,
+  muGrip: 0.9, muBack: 0.2, muBag: 0.7, muFloor: 0.6, muWall: 0.12, muMetal: 0.25, muIn: 0.3,
   // beanbag: cloth stretch/bend compliance, how full, how soft the stuffing is, damping of shape changes (1/s)
-  stretch: 0.00002, bend: 0.002, fill: 0.93, squish: 1.2, full: 0.78, dampSkin: 14, dampLump: 6, roll: 1.2, calm: 12, calmSpeed: 8,
+  stretch: 0.0002, bend: 0.002, fill: 0.93, squish: 1.2, full: 0.5, dampSkin: 60, dampLump: 6, roll: 1.2, calm: 40, yield: 350, calmSpeed: 8,
   skinShare: 0.12,                                                     // cloth's share of a toy's mass
 };
 const TICK = 1 / 240, SUB = 3, H = TICK / SUB, VMAX = 600;
 const SKIN = 1, GAP = 0.6, DIV = 2;                                    // cloth half thickness, ball to cloth, divider half width
 const B = { left: 8, right: 312, floor: 226, railY: 24, chuteLeft: 8, chuteRight: 70, chuteTop: 170 };
 const CLAW = {
-  mass: 10, inertia: 2400, jawInertia: 900, com: 14, hubR: 5.5, jawR: 1.5, maxOpen: 0.58,
-  jaw: [[4, 3], [13, 8], [17, 18], [15.5, 29], [11, 37], [6, 43]],   // right jaw, shut, from hinge to tip (hub at 0,0)
+  mass: 10, inertia: 2400, jawInertia: 900, com: 14, hubR: 5.5, jawR: 1.5, maxOpen: 0.5,
+  jaw: [[4, 3], [13, 8], [16.5, 18], [14.5, 28], [10.5, 36], [7, 43.5]],   // right jaw, shut, from hinge to tip (hub at 0,0)
 };
 const REACH = 43, WIRE_MIN = 14, SEG = 7, WIRE_MAX = B.floor - B.railY - REACH + TUNE.slackMax;
 
 const KINDS = {
-  pip:     { color: '#ffe66b', r: 12, value: 10, lumps: [{ r: 4.8, m: 0.55 }, { r: 4.4, m: 0.48 }, { r: 4.1, m: 0.42 }] },
+  pip:     { color: '#ffe66b', r: 12, value: 10, lumps: [{ r: 5.2, m: 0.55 }, { r: 4.8, m: 0.48 }, { r: 4.6, m: 0.42 }] },
   bun:     { color: '#ff8fd0', r: 14, value: 15, lumps: [{ r: 6, m: 0.85 }, { r: 5, m: 0.58 }, { r: 5, m: 0.58 }] },
   moss:    { color: '#8fe36b', r: 16, value: 20, lumps: [{ r: 6.4, m: 0.8 }, { r: 5.6, m: 0.6 }, { r: 5.4, m: 0.55 }, { r: 5, m: 0.45 }] },
   blob:    { color: '#62c8ff', r: 18, value: 30, lumps: [{ r: 7.4, m: 1.05 }, { r: 6.4, m: 0.78 }, { r: 6, m: 0.7 }, { r: 5.6, m: 0.6 }] },
   plum:    { color: '#b48cff', r: 20, value: 40, lumps: [{ r: 7.6, m: 1.15 }, { r: 6.6, m: 0.85 }, { r: 6.2, m: 0.75 }, { r: 6, m: 0.7 }, { r: 5.4, m: 0.55 }] },
-  boulder: { color: '#ff9a4a', r: 22, value: 60, lumps: [{ r: 8.6, m: 1.5 }, { r: 7.4, m: 1.1 }, { r: 7, m: 1 }, { r: 6.4, m: 0.85 }, { r: 6, m: 0.75 }] },
+  boulder: { color: '#ff9a4a', r: 22, value: 60, lumps: [{ r: 8.6, m: 1.4 }, { r: 7.4, m: 1 }, { r: 7, m: 0.9 }, { r: 6.4, m: 0.75 }, { r: 6, m: 0.7 }] },
 };
 const DECK = ['pip', 'bun', 'moss', 'blob', 'plum', 'boulder', 'bun', 'moss', 'blob'];
 
@@ -66,7 +66,7 @@ function create(opts) {
   function place(kind, x, y, angle) {
     const K = KINDS[kind], balls = K.lumps.reduce((s, l) => s + l.m, 0);
     const b = new Bag({ x, y, angle, r: K.r, n: 2 * Math.round(K.r * 0.55 + 1.9), lumps: K.lumps, skinMass: balls * P.skinShare / (1 - P.skinShare), gap: GAP });
-    b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0;
+    b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0; b.lie = 0;
     const toy = {
       id: nextId++, kind, color: K.color, skin: pts(b.n), restSkin: Array.from({ length: b.n }, (_, i) => ({ x: b.rx[i], y: b.ry[i] })),
       lumps: K.lumps.map(l => ({ x: 0, y: 0, r: l.r, m: l.m })), x, y, angle, mass: b.mass, held: false, squash: 0,
@@ -101,7 +101,7 @@ function create(opts) {
       }
     }
     if (b.x0 < B.chuteRight + 3 && b.x1 > B.chuteRight - 3 && b.y1 > B.chuteTop - 2) pushLoop(wall, 0, b, SKIN + DIV, P.muWall);
-    if (floor) b.floor = 0.12;
+    if (floor) { b.floor = 0.12; b.by = true; }
   }
   function gripWorld() {
     const jr = CLAW.jawR, m = CLAW.jaw.length; let hit = 0, at = 0;
@@ -133,7 +133,7 @@ function create(opts) {
     if (grip.hy > B.chuteTop - 6) rope.clearCircle(B.chuteRight, B.chuteTop + DIV, DIV + 1, 0.2);
   }
 
-  function substep(input) {
+  function substep(input, s) {
     // trolley: limited acceleration, so swing can be worked against
     const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0), want = dir * P.trolleySpeed;
     trolley.vx += clamp(want - trolley.vx, -(dir ? P.trolleyAccel : P.trolleyBrake) * H, (dir ? P.trolleyAccel : P.trolleyBrake) * H);
@@ -159,19 +159,23 @@ function create(opts) {
     const ex = grip.hx - trolley.x, ey = grip.hy - B.railY, hv = grip.vx - grip.va * (grip.hy - grip.y), hw = grip.vy + grip.va * (grip.hx - grip.x);
     grip.integrate(H, P.gravity, P.airDrag, P.spinDrag, loose > 1 ? 0 : (ex * hw - ey * (hv - trolley.vx)) / (ex * ex + ey * ey));
     const n = bags.length;
-    for (let i = 0; i < n; i++) { const b = bags[i]; b.integrate(H, P.gravity); b.solve(H, bagP); b.box(); }
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) bagVsBag(bags[i], bags[j], bagP);
+    for (let i = 0; i < n; i++) {
+      const b = bags[i];                                               // a bag at rest is fully checked once per tick, and in between
+      b.doze = s > 0 && b.still && b.lying && b.touch <= 0;            // only answers to things that bump into it
+      if (!b.doze) { b.integrate(H, P.gravity); b.solve(H, bagP); b.box(); }
+    }
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (!(bags[i].doze && bags[j].doze) && bagVsBag(bags[i], bags[j], bagP)) bags[i].by = bags[j].by = true;
     const cx = grip.hx, cy = grip.hy;
     for (let i = 0; i < n; i++) {
       const b = bags[i];
       if (b.x0 < cx + 46 && b.x1 > cx - 46 && b.y1 > cy - 12 && b.y0 < cy + 48) {
         let lift = 0; grip.load = 0;
-        for (let q = b.n; q < b.N; q++) lift += grip.hitParticle(b, q, b.r[q] + GAP + SKIN, P.muGrip);
-        for (let q = 0; q < b.n; q++) lift += grip.hitParticle(b, q, SKIN, P.muGrip);
-        lift += grip.hitLoop(b, SKIN + CLAW.jawR, P.muGrip);
+        for (let q = b.n; q < b.N; q++) lift += grip.hitParticle(b, q, b.r[q] + GAP + SKIN, P.muGrip, P.muBack);
+        for (let q = 0; q < b.n; q++) lift += grip.hitParticle(b, q, SKIN, P.muGrip, P.muBack);
+        lift += grip.hitLoop(b, SKIN + CLAW.jawR, P.muGrip, P.muBack);
         b.lift += lift; if (grip.load > 0) b.touch = 0.12;
       }
-      bagWorld(b);
+      if (!b.doze) bagWorld(b);
     }
     gripWorld(); ropeWorld();
     rope.stiffen(P.wireStiff);
@@ -183,12 +187,12 @@ function create(opts) {
 
   function tick(input) {
     if (!!input.closed !== wasClosed) { wasClosed = !!input.closed; emit('motor', grip.hx, grip.hy, 0.6); }
-    for (let s = 0; s < SUB; s++) substep(input);
+    for (let s = 0; s < SUB; s++) substep(input, s);
     clinkQuiet -= TICK;
     for (let i = bags.length - 1; i >= 0; i--) {
       const b = bags[i], toy = sim.toys[i];
       b.rescue();
-      b.floor -= TICK; b.touch -= TICK; b.quiet -= TICK;
+      b.lie = b.by && b.touch <= 0 ? b.lie + TICK : 0; b.by = false; b.lying = b.lie > 0.4; b.floor -= TICK; b.touch -= TICK; b.quiet -= TICK;
       b.support += (b.lift / (H * H) / SUB / (b.mass * P.gravity) - b.support) * TICK * 14; b.lift = 0;
       // thud: velocity jumped away from its recent average by more than falling explains
       const dv = Math.hypot(b.cvx - b.rvx, b.cvy - b.rvy - P.gravity * 0.03);
@@ -236,7 +240,8 @@ function create(opts) {
   // start with a settled pile
   muted = true;
   const n = opts.toys === undefined ? 8 : opts.toys;
-  for (let i = 0; i < n; i++) { sim.spawnToy(); for (let k = 0; k < 60; k++) tick(NONE); }
+  const first = Array.from({ length: n }, pickKind).sort((a, b) => KINDS[b].r - KINDS[a].r);      // big ones at the bottom
+  for (let i = 0; i < n; i++) { sim.spawnToy(first[i]); for (let k = 0; k < 60; k++) tick(NONE); }
   if (n && opts.settle !== false) for (let k = 0; k < 480; k++) tick(NONE);
   muted = false; acc = 0; sync();
   return sim;

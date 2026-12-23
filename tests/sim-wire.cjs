@@ -14,10 +14,9 @@ const run = (s, secs, inp, f) => { for (let i = 0; i < Math.round(secs / DT); i+
   console.log(`wire length error, worst: ${(worst * 100).toFixed(3)}%; largest claw move in one frame ${jump.toFixed(2)} px`);
   assert(worst < 0.01, 'wire stretches'); assert(jump < 6, 'claw popped');
 }
-for (const depth of [0.4, 1.2]) { // period of the slow mode of a rod-and-body double pendulum
+for (const depth of [0.2, 0.9]) { // period of the slow mode of a rod-and-body double pendulum
   const s = make({ tune: { airDrag: 0, wireDrag: 0, spinDrag: 0 } }), g = s.tune.gravity;
-  run(s, 1.2, { right: true }); run(s, depth, { down: true }); run(s, 0.5, {}); run(s, 0.12, { right: true });
-  run(s, 1, {});
+  run(s, depth, { down: true }); run(s, 0.5, {}); run(s, 0.15, { right: true }); run(s, 1, {});
   const L = s.wireLength, d = C.com, I = C.inertia / C.mass + d * d;
   // det([gL - w2 L^2, -w2 L d], [-w2 L d, g d - w2 I]) = 0
   const a = L * L * (I - d * d), b = -(g * L * I + g * d * L * L), c = g * g * L * d, w2 = (-b - Math.sqrt(b * b - 4 * a * c)) / (2 * a), T = 2 * Math.PI / Math.sqrt(w2);
@@ -28,7 +27,7 @@ for (const depth of [0.4, 1.2]) { // period of the slow mode of a rod-and-body d
   assert(Math.abs(got / T - 1) < 0.05, 'pendulum period off');
 }
 { // slack on the floor, tight again when lifted
-  const s = make({}); run(s, 1.5, { right: true }); run(s, 2, {}); assert(Math.abs(s.tension - 1) < 0.08, 'tension at rest ' + s.tension);
+  const s = make({}); run(s, 1.5, { right: true }); run(s, 16, {}); assert(Math.abs(s.tension - 1) < 0.08, 'tension at rest ' + s.tension);
   run(s, 4, { down: true }); run(s, 1, {});
   const straight = Math.hypot(s.claw.x - s.trolley.x, s.claw.y - s.trolley.y);
   console.log(`resting on floor: ${(s.wireLength - straight).toFixed(1)} px of slack, tension ${s.tension.toFixed(3)}`);

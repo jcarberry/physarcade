@@ -129,7 +129,7 @@ class Rope {
   }
   // Resist kinking: keep second neighbours apart. Gentle, so slack makes loops, not zigzags.
   stiffen(k) {
-    const { x, y, w } = this, min = this.s * 1.75;
+    const { x, y, w } = this, min = this.s * 1.85;
     for (let i = 1; i < this.top - 1; i++) {
       const dx = x[i + 1] - x[i - 1], dy = y[i + 1] - y[i - 1], d = Math.hypot(dx, dy);
       if (d >= min || d < 1e-6) continue;
@@ -140,21 +140,25 @@ class Rope {
   }
   // All links at once: the constraint matrix is tridiagonal. `load` is the body on node 0 (attachPoint / attachW / attachPush).
   solve(load, h) {
+    let f = this.solveOnce(load); if (this.err > 0.02 * this.s) f += this.solveOnce(load);    // a second pass only when kinked
+    this.pull = f / (h * h);                 // force on the load
+  }
+  solveOnce(load) {
     const { x, y, w, nx, ny, lam, dg, up, len } = this, n = this.top;
-    load.attachPoint(this);
+    load.attachPoint(this); this.err = 0;
     for (let i = 0; i < n; i++) {
       const dx = x[i + 1] - x[i], dy = y[i + 1] - y[i], d = Math.hypot(dx, dy) || 1e-9;
       nx[i] = dx / d; ny[i] = dy / d;
       const wi = i === 0 ? load.attachW(nx[0], ny[0]) : w[i];
       let a = wi + w[i + 1] + 1e-9, r = d - len[i];
       if (i > 0) { const c = -w[i] * (nx[i] * nx[i - 1] + ny[i] * ny[i - 1]), m = c / dg[i - 1]; a -= m * c; r -= m * lam[i - 1]; up[i - 1] = c; }
-      dg[i] = a; lam[i] = r;
+      dg[i] = a; lam[i] = r; this.err = Math.max(this.err, Math.abs(d - len[i]));
     }
     for (let i = n - 1; i >= 0; i--) lam[i] = (lam[i] - (i < n - 1 ? up[i] * lam[i + 1] : 0)) / dg[i];
     for (let i = 1; i < n; i++) { x[i] += w[i] * (lam[i] * nx[i] - lam[i - 1] * nx[i - 1]); y[i] += w[i] * (lam[i] * ny[i] - lam[i - 1] * ny[i - 1]); }
     load.attachPush(lam[0] * nx[0], lam[0] * ny[0]);
     load.attachPoint(this);
-    this.pull = lam[0] / (h * h);            // force on the load
+    return lam[0];
   }
   // Keep every link outside a fixed circle (a wall top the wire can drape over).
   clearCircle(cx, cy, r, mu) {
@@ -202,7 +206,7 @@ class Bag {
     this.px.set(this.x); this.py.set(this.y);
     this.seg = 2 * o.r * Math.sin(Math.PI / n); this.area0 = Math.PI * o.r * o.r * Math.sin(2 * Math.PI / n) / (2 * Math.PI / n);
     this.cx = o.x; this.cy = o.y; this.cvx = this.cvy = 0; this.x0 = this.x1 = this.y0 = this.y1 = 0;
-    this.rescues = 0;
+    this.rescues = 0; this.lying = this.still = false;                                       // lying: the game says it rests on something
     this.box();
   }
   box() {
@@ -294,6 +298,15 @@ class Bag {
       M += m; X += m * x[i]; Y += m * y[i]; U += m * vx[i]; V += m * vy[i];
     }
     X /= M; Y /= M; U /= M; V /= M;
+    this.still = false;
+    // Beans have a yield point: a bag lying on something stays exactly put until it is pushed or unsupported by more than this
+    // share of its weight. (From rest, one substep of net pull `a` gives a speed of a*h.) Without it piles ooze.
+    if (this.lying && Math.hypot(U, V) < p.yield * h) {
+      let still = true; for (let i = n; i < N && still; i++) still = Math.hypot(vx[i], vy[i]) < 2 * p.yield * h;
+      if (still) {
+        x.set(px); y.set(py); vx.fill(0); vy.fill(0); this.cvx = this.cvy = 0; this.still = true; return;
+      }
+    }
     let J = 0, I = 1e-9;
     for (let i = 0; i < N; i++) { const m = 1 / w[i], ax = x[i] - X, ay = y[i] - Y; J += m * (ax * (vy[i] - V) - ay * (vx[i] - U)); I += m * (ax * ax + ay * ay); }
     let om = J / I * Math.max(0, 1 - p.roll * h); const slow = Math.hypot(U, V) + Math.abs(om) * this.R;
@@ -409,11 +422,13 @@ class Gripper {
     }
     return hitAny;
   }
+  // Jaws are rubber inside (muIn) and bare metal on the back and the very tip (muOut), so they slide down between toys.
+  padded(nx, ny, side) { return side * (nx * Math.cos(this.a) + ny * Math.sin(this.a)) < -0.3; }
   // Particle i of S, radius rr, against the jaws and hub. Returns the upward push given to it (mass * length).
   // Static friction needs memory here: later constraints of the same substep nudge jaw and toy apart by a hair, and without a
   // remembered sticking point those hairs add up to a grip that oozes. S.gu/gv hold that point in jaw coordinates, S.gs says
   // when it was last valid. The friction force is still capped at mu * normal; past that the point slides along.
-  hitParticle(S, i, rr, mu) {
+  hitParticle(S, i, rr, muIn, muOut) {
     const jr = this.o0.jawR, reach = rr + jr, ws = S.w[i]; let lift = 0;
     for (let k = -1; k < 2; k++) {
       let px, py, d2 = 1e18, side = 0, R = reach; const qx = S.x[i], qy = S.y[i];
@@ -428,6 +443,7 @@ class Gripper {
       }
       if (d2 >= R * R || d2 < 1e-12) continue;
       const d = Math.sqrt(d2), nx = (qx - px) / d, ny = (qy - py) / d;
+      const mu = side && this.padded(nx, ny, side) ? muIn : muOut;
       const l = (R - d) / (ws + this.wAt(px, py, nx, ny, side)), tx = -ny, ty = nx;
       const q = i * 2 + k, fresh = k < 0 || S.gs[q] < this.stamp - 1;
       let slip;
@@ -449,14 +465,14 @@ class Gripper {
     return lift;
   }
   // Jaw joints (above all the tips) against the cloth between skin particles.
-  hitLoop(B, th, mu) {
+  hitLoop(B, th, muIn, muOut) {
     let lift = 0;
     for (let k = 0; k < 2; k++) for (let i = 1; i < this.m; i++) {
       const qx = this.X[k][i], qy = this.Y[k][i], side = k ? 1 : -1;
       if (qx < B.x0 - th || qx > B.x1 + th || qy < B.y0 - th || qy > B.y1 + th || !nearestEdge(B, qx, qy, th)) continue;
       const a = hit.e, b = a + 1 === B.n ? 0 : a + 1, t = hit.t, u = 1 - t, nx = hit.nx, ny = hit.ny, tx = -ny, ty = nx;
       const pen = hit.inside ? Math.min(th + hit.d, DEEP) : th - hit.d, wb = B.w[a] * (u * u + t * t);
-      const l = pen / (wb + this.wAt(qx, qy, nx, ny, side));
+      const mu = this.padded(-nx, -ny, side) ? muIn : muOut, l = pen / (wb + this.wAt(qx, qy, nx, ny, side));
       const slip = this.moved(qx, qy, tx, ty, side) - (u * (B.x[a] - B.px[a]) + t * (B.x[b] - B.px[b])) * tx - (u * (B.y[a] - B.py[a]) + t * (B.y[b] - B.py[b])) * ty;
       const f = clamp(slip / (wb + this.wAt(qx, qy, tx, ty, side)), -mu * l, mu * l), ix = nx * l - tx * f, iy = ny * l - ty * f;
       B.x[a] -= ix * B.w[a] * u; B.y[a] -= iy * B.w[a] * u; B.x[b] -= ix * B.w[b] * t; B.y[b] -= iy * B.w[b] * t;

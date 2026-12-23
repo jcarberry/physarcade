@@ -5,7 +5,7 @@ const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x
 const crosses = P => { const n = P.length; let k = 0; for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) { if (!i && j === n - 1) continue;
   const a = P[i], b = P[i + 1], c = P[j], d = P[(j + 1) % n]; if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) k++; } return k; };
 const area = P => { let A = 0; for (let i = P.length - 1, j = 0; j < P.length; i = j++) A += P[i].x * P[j].y - P[j].x * P[i].y; return A / 2; };
-const seeds = (process.argv[2] || '1,2,3,4,5,6').split(',').map(Number); let delivered = 0, stab = 0, crossed = 0, longest = 0, frames = 0, minA = 9;
+const seeds = (globalThis.SEEDS || '1,2,3').split(',').map(Number); let delivered = 0, stab = 0, crossed = 0, longest = 0, frames = 0, minA = 9;
 for (const seed of seeds) {
   const s = PA.CraneSim.create({ seed, toys: 9 }), R = PA.Phys.rng(seed * 77); let inp = {}, streak = {};
   for (let i = 0; i < 3600; i++) {

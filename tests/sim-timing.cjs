@@ -9,4 +9,4 @@ for (let i = 0; i < 2400; i++) {
 ms.sort((a, b) => a - b); const mean = ms.reduce((a, b) => a + b) / ms.length;
 console.log(`step(1/60), 9 toys: mean ${mean.toFixed(2)} ms, median ${ms[ms.length >> 1].toFixed(2)}, 99% ${ms[Math.floor(ms.length * 0.99)].toFixed(2)}`);
 let t = process.hrtime.bigint(); PA.CraneSim.create({ seed: 9, toys: 8 }); console.log(`create with a settled pile: ${(Number(process.hrtime.bigint() - t) / 1e6).toFixed(0)} ms`);
-assert(mean < 3, 'too slow'); console.log('sim-perf ok');
+assert(mean < 3, 'too slow'); console.log('sim-timing ok');
