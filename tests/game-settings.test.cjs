@@ -28,9 +28,9 @@ assert.strictEqual(C.create({ getItem() { throw 1; } }).get('bags'), C.PARAMS.ba
 
 { // before the round starts everything shows at once
   const { settings, game, made, storage } = setup();
-  assert.strictEqual(made[0].toys, C.PARAMS.bags.def); assert.deepStrictEqual(made[0].shape, { bagSize: 0.8 });
+  assert.strictEqual(made[0].toys, C.PARAMS.bags.def); assert.deepStrictEqual(made[0].shape, { bagSize: 0.8, spread: 2.5 });
   settings.set('time', 120); assert.strictEqual(game.view.time, 120);
-  settings.set('bags', 3); settings.set('beans', 7); assert.deepStrictEqual([made.at(-1).toys, made.at(-1).shape, made.at(-1).seed], [3, { bagSize: 0.8, beans: 7 }, 5]);
+  settings.set('bags', 3); settings.set('beans', 7); assert.deepStrictEqual([made.at(-1).toys, made.at(-1).shape, made.at(-1).seed], [3, { bagSize: 0.8, spread: 2.5, beans: 7 }, 5]);
   assert.strictEqual(JSON.parse(storage.data[C.KEY]).bags, 3);
   settings.reset(); assert.strictEqual(game.view.time, G.ROUND_TIME); assert.ok(!(C.KEY in storage.data));
 }

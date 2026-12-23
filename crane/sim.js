@@ -45,8 +45,16 @@ const num = (v, d) => { v = +v; return Number.isFinite(v) ? v : d; };
 // undefined when it asks for nothing special, so the plain game takes the plain path
 function cleanShape(q) {
   if (!q) return undefined;
-  const c = { beans: clamp(num(q.beans, 4), 0, 10), beanSize: clamp(num(q.beanSize, 1), 0.3, 2), beanMass: clamp(num(q.beanMass, 1), 0.1, 6), bagSize: clamp(num(q.bagSize, 1), 0.4, 2) };
-  return c.beans === 4 && c.beanSize === 1 && c.beanMass === 1 && c.bagSize === 1 ? undefined : c;
+  const c = { beans: clamp(num(q.beans, 4), 0, 10), beanSize: clamp(num(q.beanSize, 1), 0.3, 2), beanMass: clamp(num(q.beanMass, 1), 0.1, 6), bagSize: clamp(num(q.bagSize, 1), 0.4, 2), spread: clamp(num(q.spread, 1), 0, 4) };
+  return c.beans === 4 && c.beanSize === 1 && c.beanMass === 1 && c.bagSize === 1 && c.spread === 1 ? undefined : c;
+}
+// spread stretches the gap between small and big kinds: 0 all alike, 1 as listed, more makes the big ones huge. The small ones shrink
+// less, to stay worth grabbing. Rounded, so that every browser makes the same bag.
+const R_MID = 16.4;
+function spreadR(r, spread) {
+  if (spread === 1) return r;
+  const e = r < R_MID && spread > 1 ? 1 + (spread - 1) * 0.3 : spread;
+  return Math.round(R_MID * Math.pow(r / R_MID, e) * 8) / 8;
 }
 // What a bag of this kind with `count` balls is made of. Pure: kind + shape + count always give the same bag.
 // More balls than usual share the usual filling, so they get smaller; fewer keep their size and leave the bag emptier.
@@ -56,7 +64,7 @@ function recipe(kind, shape, count) {
   if (count === undefined) count = c ? Math.round(c.beans * base / 4) : base;
   count = clamp(Math.round(num(count, base)), 0, N_MAX);
   if (!c && count === base) return { color: K.color, r: K.r, lumps: L, shell: w };
-  const q = c || { beanSize: 1, beanMass: 1, bagSize: 1 }, r = clamp(K.r * q.bagSize, R_MIN, R_MAX), s = r / K.r, lumps = []; let full = 0, got = 0;
+  const q = c || { beanSize: 1, beanMass: 1, bagSize: 1, spread: 1 }, r = clamp(spreadR(K.r, q.spread) * q.bagSize, R_MIN, R_MAX), s = r / K.r, lumps = []; let full = 0, got = 0;
   for (let i = 0; i < count; i++) { const l = L[i % base]; full += l.r * l.r; got += l.m; }
   let area = 0; for (const l of L) area += l.r * l.r;
   const share = Math.min(1, area / full), z = s * Math.sqrt(share), fit = Math.min(q.beanSize, Math.sqrt(ROOM[count] * r * r / (full * z * z)));
