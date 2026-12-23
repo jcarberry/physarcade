@@ -9,14 +9,14 @@ const SLOW_BEANS = 80;                          // bags x beans that a phone may
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
 // A setting multiplies sim tunables (tune), which act at once, or it changes how bags are made (shape) or the round (late), which waits
-// for the next round. def 1 with no `count` is a multiplier.
+// for the next round. `many` moves in even steps, `times` is a multiplier around x1. The sim itself makes bags of size 1: `always` passes ours.
 const many = (def, min, max, step) => ({ def, min, max, step, count: true });
 const times = (min, max) => ({ def: 1, min, max, step: 0.05 });
 const PARAMS = {
   time:     { group: 'Round', name: 'Time', ...many(60, 30, 300, 15), late: true, text: clock },
   goal:     { group: 'Round', name: 'Max score', ...many(0, 0, 500, 25), late: true, text: v => v ? String(v) : 'Off' },
-  bags:     { group: 'Bags', name: 'Count', ...many(16, 1, 24, 1), late: true },
-  bagsize:  { group: 'Bags', name: 'Size', ...times(0.6, 1.5), shape: 'bagSize' },
+  bags:     { group: 'Bags', name: 'Count', ...many(12, 1, 24, 1), late: true },
+  bagsize:  { group: 'Bags', name: 'Size', ...many(0.8, 0.6, 1.5, 0.05), shape: 'bagSize', always: true, text: v => 'x' + +v.toFixed(2) },
   bagfric:  { group: 'Bags', name: 'Friction', ...times(0, 3), tune: ['muBag', 'muFloor'] },
   soft:     { group: 'Bags', name: 'Softness', ...times(0.3, 4), tune: ['squish'] },
   stretch:  { group: 'Bags', name: 'Stretch', ...times(0.2, 5), tune: ['stretch'] },
@@ -77,8 +77,8 @@ function create(storage) {
     },
     simOptions(seed) {
       const shape = {};
-      for (const [k, p] of Object.entries(PARAMS)) if (p.shape && values[k] !== undefined) shape[p.shape] = values[k];
-      return { seed, toys: get('bags'), tune: this.tune(), shape: Object.keys(shape).length ? shape : undefined };
+      for (const [k, p] of Object.entries(PARAMS)) if (p.shape && (p.always || values[k] !== undefined)) shape[p.shape] = get(k);
+      return { seed, toys: get('bags'), tune: this.tune(), shape };
     }
   };
 }
