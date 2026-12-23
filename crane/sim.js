@@ -1,0 +1,247 @@
+// Crane game simulation. No DOM, deterministic for a seed + inputs. Built from shared/physics.js.
+// Toys are held by nothing except contact and friction with the jaws: search for "hitParticle" and "hitLoop", that is all of it.
+(function () {
+'use strict';
+const PA = globalThis.PA = globalThis.PA || {};
+if (!PA.Phys && typeof require !== 'undefined') require('../shared/physics.js');
+const { clamp, rng, pushStatic, pushLoop, bagVsBag, Rope, Bag, Gripper } = PA.Phys;
+
+// ---- tunables (px, s, toy mass ~1..7) ----
+const TUNE = {
+  gravity: 500,
+  trolleySpeed: 84, trolleyAccel: 140, trolleyBrake: 170,
+  winchDown: 78, winchUp: 62, winchAccel: 260, winchMaxPull: 3.6,      // max pull in bare-claw weights before the winch stalls
+  slackMax: 24,                                                        // slack switch: stop paying out once this much is loose
+  airDrag: 0.16, spinDrag: 9, wireDrag: 0.5, wireBend: 130, wireStiff: 0.3,
+  jawSpeed: 1.9, jawTorque: 200000,
+  muGrip: 0.9, muBag: 0.45, muFloor: 0.6, muWall: 0.12, muMetal: 0.25, muIn: 0.3,
+  // beanbag: cloth stretch/bend compliance, how full, how soft the stuffing is, damping of shape changes (1/s)
+  stretch: 0.00002, bend: 0.002, fill: 0.93, squish: 1.2, full: 0.78, dampSkin: 14, dampLump: 6, roll: 1.2, calm: 12, calmSpeed: 8,
+  skinShare: 0.12,                                                     // cloth's share of a toy's mass
+};
+const TICK = 1 / 240, SUB = 3, H = TICK / SUB, VMAX = 600;
+const SKIN = 1, GAP = 0.6, DIV = 2;                                    // cloth half thickness, ball to cloth, divider half width
+const B = { left: 8, right: 312, floor: 226, railY: 24, chuteLeft: 8, chuteRight: 70, chuteTop: 170 };
+const CLAW = {
+  mass: 10, inertia: 2400, jawInertia: 900, com: 14, hubR: 5.5, jawR: 1.5, maxOpen: 0.58,
+  jaw: [[4, 3], [13, 8], [17, 18], [15.5, 29], [11, 37], [6, 43]],   // right jaw, shut, from hinge to tip (hub at 0,0)
+};
+const REACH = 43, WIRE_MIN = 14, SEG = 7, WIRE_MAX = B.floor - B.railY - REACH + TUNE.slackMax;
+
+const KINDS = {
+  pip:     { color: '#ffe66b', r: 12, value: 10, lumps: [{ r: 4.8, m: 0.55 }, { r: 4.4, m: 0.48 }, { r: 4.1, m: 0.42 }] },
+  bun:     { color: '#ff8fd0', r: 14, value: 15, lumps: [{ r: 6, m: 0.85 }, { r: 5, m: 0.58 }, { r: 5, m: 0.58 }] },
+  moss:    { color: '#8fe36b', r: 16, value: 20, lumps: [{ r: 6.4, m: 0.8 }, { r: 5.6, m: 0.6 }, { r: 5.4, m: 0.55 }, { r: 5, m: 0.45 }] },
+  blob:    { color: '#62c8ff', r: 18, value: 30, lumps: [{ r: 7.4, m: 1.05 }, { r: 6.4, m: 0.78 }, { r: 6, m: 0.7 }, { r: 5.6, m: 0.6 }] },
+  plum:    { color: '#b48cff', r: 20, value: 40, lumps: [{ r: 7.6, m: 1.15 }, { r: 6.6, m: 0.85 }, { r: 6.2, m: 0.75 }, { r: 6, m: 0.7 }, { r: 5.4, m: 0.55 }] },
+  boulder: { color: '#ff9a4a', r: 22, value: 60, lumps: [{ r: 8.6, m: 1.5 }, { r: 7.4, m: 1.1 }, { r: 7, m: 1 }, { r: 6.4, m: 0.85 }, { r: 6, m: 0.75 }] },
+};
+const DECK = ['pip', 'bun', 'moss', 'blob', 'plum', 'boulder', 'bun', 'moss', 'blob'];
+
+function create(opts) {
+  opts = opts || {};
+  const P = Object.assign({}, TUNE, opts.tune), rand = rng(opts.seed === undefined ? 1 : opts.seed);
+  const bagP = Object.assign({ skin: SKIN }, P);
+  let nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false;
+  let events = [];
+  const emit = (type, x, y, power, toy) => { if (!muted) events.push({ type, x, y, power: clamp(power, 0, 1), toy }); };
+
+  const trolley = { x: B.chuteRight / 2 + 9, y: B.railY, vx: 0 };
+  const rope = new Rope({ x: trolley.x, y: B.railY, length: 26, seg: SEG, density: 0.012, maxLength: WIRE_MAX + SEG });
+  const grip = new Gripper(Object.assign({ x: trolley.x, y: B.railY + 26, open: CLAW.maxOpen }, CLAW));
+  const wall = { x: [B.chuteRight], y: [B.chuteTop + DIV], px: [B.chuteRight], py: [B.chuteTop + DIV], w: [0] };
+
+  const pts = n => Array.from({ length: n }, () => ({ x: 0, y: 0 }));
+  const sim = {
+    bounds: Object.assign({}, B), tune: P, trolley, wire: pts(rope.cap + 1), tension: 1, toys: [],
+    claw: { x: 0, y: 0, vx: 0, vy: 0, angle: 0, open: 1, squeeze: 0, prongs: [pts(CLAW.jaw.length), pts(CLAW.jaw.length)] },
+    stats: { rescues: 0, stepped: 0 },
+  };
+  const bags = [];                                                     // bags[i] belongs to sim.toys[i]
+
+  function pickKind() {
+    if (!deck.length) { deck = DECK.slice(); for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)), t = deck[i]; deck[i] = deck[j]; deck[j] = t; } }
+    return deck.pop();
+  }
+  function place(kind, x, y, angle) {
+    const K = KINDS[kind], balls = K.lumps.reduce((s, l) => s + l.m, 0);
+    const b = new Bag({ x, y, angle, r: K.r, n: 2 * Math.round(K.r * 0.55 + 1.9), lumps: K.lumps, skinMass: balls * P.skinShare / (1 - P.skinShare), gap: GAP });
+    b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0;
+    const toy = {
+      id: nextId++, kind, color: K.color, skin: pts(b.n), restSkin: Array.from({ length: b.n }, (_, i) => ({ x: b.rx[i], y: b.ry[i] })),
+      lumps: K.lumps.map(l => ({ x: 0, y: 0, r: l.r, m: l.m })), x, y, angle, mass: b.mass, held: false, squash: 0,
+    };
+    bags.push(b); sim.toys.push(toy); syncToy(b, toy);
+    return toy;
+  }
+  sim.spawnToy = kind => {
+    if (!KINDS[kind]) kind = pickKind();
+    const r = KINDS[kind].r, a = B.chuteRight + r + 6, z = B.right - r - 3;
+    let bx = a, by = -r - 6, best = -1e9;                              // the clearest of a few random spots, away from the claw
+    for (let i = 0; i < 10; i++) {
+      const x = a + rand() * (z - a); let room = Math.min(60, Math.abs(x - grip.hx) - 30);
+      for (const b of bags) if (b.y0 < 40) room = Math.min(room, Math.abs(x - b.cx) - r - b.R);
+      for (const b of bags) if (Math.abs(b.cx - x) < r + b.R) room -= 4;
+      if (room > best) { best = room; bx = x; }
+    }
+    for (const b of bags) if (Math.abs(b.cx - bx) < r + b.R + 2 && b.y0 - r - 3 < by) by = b.y0 - r - 3;
+    return place(kind, bx, by, (rand() - 0.5) * 1.2);
+  };
+
+  function bagWorld(b) {
+    const { x, y, n, N, r } = b; let floor = 0;
+    for (let i = 0; i < N; i++) {
+      const R = i < n ? SKIN : r[i] + GAP + SKIN;
+      if (x[i] < B.left + R) pushStatic(b, i, 1, 0, B.left + R - x[i], P.muWall);
+      if (x[i] > B.right - R) pushStatic(b, i, -1, 0, x[i] - B.right + R, P.muWall);
+      if (y[i] > B.floor - R && x[i] > B.chuteRight) { floor = 1; pushStatic(b, i, 0, -1, y[i] - B.floor + R, P.muFloor); }
+      const dx = x[i] - B.chuteRight, dy = Math.min(0, y[i] - B.chuteTop - DIV), q = R + DIV;
+      if (dx < q && dx > -q && dy > -q) {
+        const d = Math.hypot(dx, dy); if (d < q && d > 1e-6) pushStatic(b, i, dx / d, dy / d, q - d, P.muWall);
+      }
+    }
+    if (b.x0 < B.chuteRight + 3 && b.x1 > B.chuteRight - 3 && b.y1 > B.chuteTop - 2) pushLoop(wall, 0, b, SKIN + DIV, P.muWall);
+    if (floor) b.floor = 0.12;
+  }
+  function gripWorld() {
+    const jr = CLAW.jawR, m = CLAW.jaw.length; let hit = 0, at = 0;
+    for (let k = 0; k < 2; k++) for (let i = 0; i < m; i++) {
+      const s = k ? 1 : -1; let x = grip.X[k][i], y = grip.Y[k][i];
+      if (y > B.floor - jr && x > B.chuteRight) { hit = Math.max(hit, grip.hitStatic(x, y, 0, -1, y - B.floor + jr, P.muMetal, s)); at = 1; x = grip.X[k][i]; y = grip.Y[k][i]; }
+      if (x < B.left + jr) hit = Math.max(hit, grip.hitStatic(x, y, 1, 0, B.left + jr - x, P.muWall, s));
+      if (x > B.right - jr) hit = Math.max(hit, grip.hitStatic(x, y, -1, 0, x - B.right + jr, P.muWall, s));
+    }
+    if (grip.hy > B.chuteTop - 50 && Math.abs(grip.hx - B.chuteRight) < 50) {
+      hit = Math.max(hit, grip.hitCapsule(B.chuteRight, B.chuteTop + DIV, B.chuteRight, B.floor + 90, DIV, P.muMetal));
+      const dx = grip.hx - B.chuteRight, dy = Math.min(0, grip.hy - B.chuteTop - DIV), d = Math.hypot(dx, dy), R = CLAW.hubR + DIV;
+      if (d < R && d > 1e-6) grip.hitStatic(grip.hx, grip.hy, dx / d, dy / d, R - d, P.muMetal, 0);
+    }
+    const v = hit / H;                                                 // overlap made in one substep = closing speed
+    if (hit > 0) { if (clinkQuiet <= 0 && v > 9) emit('clink', grip.hx, grip.hy + (at ? 36 : 20), v / 110); clinkQuiet = 0.15; }
+  }
+  function ropeWorld() {
+    const { x, y } = rope;
+    for (let i = 1; i < rope.top; i++) {
+      if (y[i] > B.floor - 1 && x[i] > B.chuteRight) pushStatic(rope, i, 0, -1, y[i] - B.floor + 1, 0.3);
+      if (x[i] < B.left + 1) pushStatic(rope, i, 1, 0, B.left + 1 - x[i], 0.1);
+      if (x[i] > B.right - 1) pushStatic(rope, i, -1, 0, x[i] - B.right + 1, 0.1);
+      // slack lies over the hub and the toys rather than through them
+      const dx = x[i] - grip.hx, dy = y[i] - grip.hy, d = Math.hypot(dx, dy), R = CLAW.hubR + 0.5;
+      if (d < R && d > 1e-6) pushStatic(rope, i, dx / d, dy / d, R - d, 0.2);
+      for (let j = 0; j < bags.length; j++) pushLoop(rope, i, bags[j], 1.5, 0.3);
+    }
+    if (grip.hy > B.chuteTop - 6) rope.clearCircle(B.chuteRight, B.chuteTop + DIV, DIV + 1, 0.2);
+  }
+
+  function substep(input) {
+    // trolley: limited acceleration, so swing can be worked against
+    const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0), want = dir * P.trolleySpeed;
+    trolley.vx += clamp(want - trolley.vx, -(dir ? P.trolleyAccel : P.trolleyBrake) * H, (dir ? P.trolleyAccel : P.trolleyBrake) * H);
+    trolley.x += trolley.vx * H;
+    const tl = B.left + 29, tr = B.right - 29;
+    if (trolley.x < tl) { trolley.x = tl; trolley.vx = 0; } else if (trolley.x > tr) { trolley.x = tr; trolley.vx = 0; }
+    const T = rope.top; rope.vx[T] = trolley.vx; rope.vy[T] = 0; rope.x[T] = rope.px[T] = trolley.x; rope.y[T] = rope.py[T] = B.railY;
+    // winch
+    const L = rope.length, loose = L - Math.hypot(trolley.x - grip.hx, B.railY - grip.hy);
+    let wv = (input.down ? P.winchDown : 0) - (input.up ? P.winchUp : 0);
+    if (wv > 0 && (loose > P.slackMax || L >= WIRE_MAX || (grip.hx < B.chuteRight && grip.hy > B.floor - REACH))) wv = 0;
+    if (wv < 0 && loose > 1) wv *= 1.6;                                // an unloaded winch runs faster
+    if (wv < 0) wv *= clamp((P.winchMaxPull - pull) * 2, 0, 1);
+    winchV += clamp(wv - winchV, -P.winchAccel * H, P.winchAccel * H);
+    const L1 = clamp(L + winchV * H, WIRE_MIN, WIRE_MAX); if (L1 === L) winchV = 0;
+    rope.setLength(L1);
+    // jaws
+    const st = grip.drive(H, input.closed ? 0 : CLAW.maxOpen, P.jawSpeed, P.jawTorque), closing = input.closed && grip.o > 0.02;
+    stall += ((closing ? st : 0) - stall) * H * 25;
+
+    rope.vx[0] = grip.vx; rope.vy[0] = grip.vy;
+    rope.integrate(H, P.gravity, P.wireDrag, P.wireBend);
+    const ex = grip.hx - trolley.x, ey = grip.hy - B.railY, hv = grip.vx - grip.va * (grip.hy - grip.y), hw = grip.vy + grip.va * (grip.hx - grip.x);
+    grip.integrate(H, P.gravity, P.airDrag, P.spinDrag, loose > 1 ? 0 : (ex * hw - ey * (hv - trolley.vx)) / (ex * ex + ey * ey));
+    const n = bags.length;
+    for (let i = 0; i < n; i++) { const b = bags[i]; b.integrate(H, P.gravity); b.solve(H, bagP); b.box(); }
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) bagVsBag(bags[i], bags[j], bagP);
+    const cx = grip.hx, cy = grip.hy;
+    for (let i = 0; i < n; i++) {
+      const b = bags[i];
+      if (b.x0 < cx + 46 && b.x1 > cx - 46 && b.y1 > cy - 12 && b.y0 < cy + 48) {
+        let lift = 0; grip.load = 0;
+        for (let q = b.n; q < b.N; q++) lift += grip.hitParticle(b, q, b.r[q] + GAP + SKIN, P.muGrip);
+        for (let q = 0; q < b.n; q++) lift += grip.hitParticle(b, q, SKIN, P.muGrip);
+        lift += grip.hitLoop(b, SKIN + CLAW.jawR, P.muGrip);
+        b.lift += lift; if (grip.load > 0) b.touch = 0.12;
+      }
+      bagWorld(b);
+    }
+    gripWorld(); ropeWorld();
+    rope.stiffen(P.wireStiff);
+    rope.solve(grip, H);
+    rope.finish(H, VMAX); grip.finish(H);
+    for (let i = 0; i < n; i++) bags[i].finish(H, bagP, VMAX);
+    pull += (Math.max(0, rope.pull) / (CLAW.mass * P.gravity) - pull) * H * 20;
+  }
+
+  function tick(input) {
+    if (!!input.closed !== wasClosed) { wasClosed = !!input.closed; emit('motor', grip.hx, grip.hy, 0.6); }
+    for (let s = 0; s < SUB; s++) substep(input);
+    clinkQuiet -= TICK;
+    for (let i = bags.length - 1; i >= 0; i--) {
+      const b = bags[i], toy = sim.toys[i];
+      b.rescue();
+      b.floor -= TICK; b.touch -= TICK; b.quiet -= TICK;
+      b.support += (b.lift / (H * H) / SUB / (b.mass * P.gravity) - b.support) * TICK * 14; b.lift = 0;
+      // thud: velocity jumped away from its recent average by more than falling explains
+      const dv = Math.hypot(b.cvx - b.rvx, b.cvy - b.rvy - P.gravity * 0.03);
+      b.rvx += (b.cvx - b.rvx) * TICK / 0.03; b.rvy += (b.cvy - b.rvy) * TICK / 0.03;
+      if (dv > 45) { if (b.quiet <= 0) emit('thud', b.cx, b.cy, dv / 260 * Math.sqrt(b.mass / 4), toy); b.quiet = 0.15; }
+      const held = b.touch > 0 && b.floor <= 0 && b.support > (toy.held ? 0.25 : 0.6);
+      if (held && !toy.held) { toy.held = true; b.lost = 0; emit('grab', b.cx, b.cy, 0.5, toy); }
+      else if (!held && toy.held && (b.lost += TICK) > 0.12) {
+        toy.held = false; if (b.cx > B.chuteRight || input.closed) emit('slip', b.cx, b.cy, 0.5, toy);
+      } else if (held) b.lost = 0;
+      if (b.y0 > B.floor + 2) { toy.held = false; syncToy(b, toy); emit('delivered', b.cx, B.floor, 0.4 + toy.mass / 12, toy); sim.stats.rescues += b.rescues; bags.splice(i, 1); sim.toys.splice(i, 1); }
+    }
+  }
+
+  function syncToy(b, toy) {
+    const { x, y, n, rx, ry } = b; let mx = 0, my = 0;
+    for (let i = 0; i < n; i++) { const s = toy.skin[i]; s.x = x[i]; s.y = y[i]; mx += x[i]; my += y[i]; }
+    mx /= n; my /= n;
+    for (let i = n; i < b.N; i++) { const l = toy.lumps[i - n]; l.x = x[i]; l.y = y[i]; }
+    let c = 0, s = 0, e = 0;
+    for (let i = 0; i < n; i++) { const u = x[i] - mx, v = y[i] - my; c += rx[i] * u + ry[i] * v; s += rx[i] * v - ry[i] * u; }
+    const a = Math.atan2(s, c), ca = Math.cos(a), sa = Math.sin(a);
+    for (let i = 0; i < n; i++) { const u = x[i] - mx - rx[i] * ca + ry[i] * sa, v = y[i] - my - rx[i] * sa - ry[i] * ca; e += u * u + v * v; }
+    toy.x = b.cx; toy.y = b.cy; toy.angle = a; toy.squash = clamp((Math.sqrt(e / n) / b.R - 0.05) / 0.35, 0, 1);
+  }
+  function sync() {
+    for (let i = 0; i < bags.length; i++) syncToy(bags[i], sim.toys[i]);
+    const W = sim.wire, C = sim.claw;                                  // wire still on the drum sits at the trolley, so the count never changes
+    for (let i = 0; i < W.length; i++) { const k = Math.min(rope.top, W.length - 1 - i); W[i].x = rope.x[k]; W[i].y = rope.y[k]; }
+    C.x = grip.hx; C.y = grip.hy; C.angle = grip.a; C.open = grip.o / CLAW.maxOpen; C.squeeze = clamp(stall, 0, 1);
+    C.vx = grip.vx - grip.va * (grip.hy - grip.y); C.vy = grip.vy + grip.va * (grip.hx - grip.x);
+    for (let k = 0; k < 2; k++) for (let i = 0; i < CLAW.jaw.length; i++) { const p = C.prongs[k][i]; p.x = grip.X[k][i]; p.y = grip.Y[k][i]; }
+    sim.tension = pull; sim.wireLength = rope.length;
+  }
+
+  const NONE = {};
+  sim.step = (dt, input) => {
+    acc += dt > 0 ? Math.min(dt, 0.25) : 0;                            // NaN and negatives fall through to 0
+    while (acc >= TICK - 1e-9) { acc -= TICK; tick(input || NONE); sim.stats.stepped++; }
+    sync();
+  };
+  sim.drainEvents = () => { const e = events; events = []; return e; };
+  sim._ = { rope, grip, bags, place };                                 // for tests
+
+  // start with a settled pile
+  muted = true;
+  const n = opts.toys === undefined ? 8 : opts.toys;
+  for (let i = 0; i < n; i++) { sim.spawnToy(); for (let k = 0; k < 60; k++) tick(NONE); }
+  if (n && opts.settle !== false) for (let k = 0; k < 480; k++) tick(NONE);
+  muted = false; acc = 0; sync();
+  return sim;
+}
+
+PA.CraneSim = { create, KINDS, TUNE, CLAW };
+if (typeof module !== 'undefined') module.exports = PA;
+})();

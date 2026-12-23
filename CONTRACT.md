@@ -1,0 +1,76 @@
+# Physics Arcade - build contract
+
+Classic arcade games, each with a physics gimmick. Game 1: **Crane** (claw machine with a real wire, a claw that holds
+things only by contact and friction, and beanbag toys with heavy balls inside and smiley faces that stretch).
+
+## Ground rules
+- Zero dependencies, no build step. Must run by double-clicking an html file (`file://`), so **no ES modules** in game code:
+  classic `<script src>` files, each an IIFE that attaches to `globalThis.PA = globalThis.PA || {}`.
+  End each with `if (typeof module !== 'undefined') module.exports = PA;` so node tests can `require` it.
+  Node tools/tests are `.cjs` or `.mjs`. No DOM access at load time in `physics.js` / `sim.js`.
+- Units: logical pixels, seconds. x right, **y down**. Logical screen is **320 x 240**. Gravity ~ 500 px/s^2 (tunable).
+- Edit only the files you own. Need a change elsewhere? Say so in your report, do not work around it.
+- Each test process must finish in under 60 s. Run independent test files at the same time.
+- Style: compact, readable, tunables in a block at the top, brief comments that explain why. Match https://github.com/jcarberry/lockpick-pro.
+
+## Look (from lockpick-pro/index.html - read it)
+Pure black background. Shapes drawn on a coarse buffer, alpha-thresholded to 1-bit edges, scaled up with no smoothing.
+White line art, #8a8a8a dim, #4a4a4a lines, red #f00 for trouble, green #3f3 for gain, gold #ffc800 for coins.
+Text is crisp monospace (ui-monospace, "Cascadia Mono", Consolas) drawn over the scaled image, sentence case, `[ Button ]` style.
+Toys are the colour in the scene: flat bright fills, no gradients.
+
+## Controls
+A/D or left/right: trolley. S/down: pay out wire. W/up: reel in. Space or left click: toggle claw open/closed.
+R: new round. M: mute. Esc: back to arcade menu. Touch buttons on coarse pointers. Control is manual at all times, so swing is
+the player's problem: that is the gimmick.
+Touch: buttons under the thumbs (html class `touch`), and a tap on the canvas toggles the claw.
+Faces: `:)` at rest, `:o` while held, `:D` for about 2 s after being let go.
+
+## Sim interface: `PA.CraneSim.create({seed, toys}) -> sim`   (crane/sim.js)
+Deterministic for a given seed + inputs. Fixed internal timestep with an accumulator.
+```
+sim.step(dt, input)      input = {left,right,up,down: bool, closed: bool}   closed = wanted claw state
+sim.bounds               {left, right, floor, railY, chuteLeft, chuteRight, chuteTop}
+                         chute is an opening at the LEFT; a low divider wall stands at chuteRight, its top at chuteTop.
+                         Toys that fall down the chute drop below floor and are delivered.
+sim.trolley              {x, y, vx}
+sim.wire                 [{x,y}, ...] trolley -> claw hub (array length constant)
+sim.wireLength           paid-out wire length, px
+sim.tension              0 = slack, 1 = hanging bare claw at rest, >1 = loaded
+sim.claw                 {x, y, vx, vy, angle, open: 0..1, squeeze: 0..1, prongs: [left, right]}
+                         prong = [{x,y}, ...] polyline from hinge to tip; angle 0 = hanging straight
+sim.toys                 [{id, kind, color, skin:[{x,y}..], restSkin:[{x,y}..], lumps:[{x,y,r,m}..], x, y, angle, mass, held, squash}]
+                         skin: closed loop, constant count and order. restSkin: same indices, undeformed, centred on 0,0,
+                         upright (up is -y). angle: best-fit rotation from rest to now. held: bool, touched by prongs and off
+                         the floor. squash: 0 = rest shape .. 1 = extreme deformation.
+sim.spawnToy(kind?)      drops one in from the top, right of the chute. Returns the toy.
+sim.drainEvents()        [{type, x, y, power 0..1, toy?}] since last call. Types: 'thud' (toy hit something), 'clink' (claw hit
+                         something), 'grab' (toy becomes held), 'slip' (held toy lost before delivery), 'delivered', 'motor'.
+PA.CraneSim.KINDS        {name: {color, r, lumps:[{r,m}], value}}   at least 5 kinds, from small/light to big/heavy
+```
+## Renderer: `PA.CraneRender.create(canvas) -> r`   (crane/render.js)
+`r.draw(sim, view)`, `r.resize()`, `r.toClient(x,y)` -> css px. `view = {t, dt, score, best, time, state:'ready'|'play'|'over', message, shake}`.
+Draws the whole scene incl. HUD text. Must not mutate sim.
+## Audio: `PA.Audio`   (shared/audio.js)
+`unlock()`, `muted` get/set (persisted), `play(name, power=1)` for thud, clink, grab, slip, delivered, tick, start, over;
+`motor(kind, level)` for continuous 'trolley' / 'winch' hum with level 0..1. All synthesized. Every call safe before unlock and in node.
+## Game: crane/game.js + crane/index.html
+Round of 60 s, starts on first input. Delivered toy: score += value, time += bonus. Best score in localStorage. Keeps the pile topped up.
+Debug hook: `window.__crane = {sim, view, input, restart}`; `?seed=N` and `?mute` url params.
+
+## Ownership
+| Files | Owner |
+|---|---|
+| shared/physics.js, crane/sim.js, tests/sim*.cjs | sim |
+| crane/render.js, tests/render* | render |
+| crane/game.js, crane/index.html, index.html, tests/game* | game |
+| shared/audio.js, tools/*, tests/audio* | tools |
+| CONTRACT.md, README.md | lead |
+
+## Hosting: GitHub Pages, static only
+- Root `index.html` is the index of games; each game lives in its own folder and opens at `<game>/index.html`.
+- Must work the same from `file://` and from a project subpath such as `https://user.github.io/physarcade/`. So: relative urls
+  only (never a leading `/`), link to `crane/index.html` in full, file name case must match exactly, no fetch of local files,
+  no server, no CDN, no external fonts.
+- All games on one github.io account share localStorage: prefix every key with `physarcade.`.
+- `.nojekyll` at the root. Adding a game = one new folder + one entry in the index list.

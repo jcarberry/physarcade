@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Physics Arcade</title>
+<style>
+  :root { --fg:#fff; --dim:#8a8a8a; --line:#4a4a4a; }
+  * { box-sizing:border-box; border-radius:0; }
+  html, body { margin:0; min-height:100%; background:#000; color:var(--fg);
+    font:14px/1.5 ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; }
+  main { max-width:520px; margin:0 auto; padding:32px 16px; }
+  h1 { margin:0 0 4px; font-size:16px; font-weight:400; }
+  h1::before { content:"> "; }
+  p { margin:0 0 18px; color:var(--dim); }
+  ul { list-style:none; margin:0; padding:0; border-bottom:1px solid var(--line); }
+  li a { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:12px 8px; border-top:1px solid var(--line);
+    color:var(--fg); text-decoration:none; outline:0; }
+  li small { display:block; color:var(--dim); font-size:12px; }
+  li .best { white-space:nowrap; color:var(--dim); }
+  li a.sel { background:var(--fg); color:#000; }
+  li a.sel small, li a.sel .best { color:#000; }
+  #help { margin-top:12px; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Physics Arcade</h1>
+  <p>Old games, new weight.</p>
+  <ul id="list"></ul>
+  <p id="help">Arrows or W S to choose, Enter or click to play</p>
+  <noscript><a href="crane/index.html" style="color:#fff">Crane</a></noscript>
+</main>
+<script>
+(() => {
+'use strict';
+// one entry per game folder; bestKey is where that game saves its best score
+const GAMES = [
+  { name: 'Crane', blurb: 'Real wire. Real grip. Lumpy friends.', href: 'crane/index.html', bestKey: 'physarcade.crane.best' }
+];
+
+const list = document.getElementById('list');
+const links = GAMES.map((game, i) => {
+  const li = document.createElement('li'), a = document.createElement('a'), text = document.createElement('span');
+  const blurb = document.createElement('small'), best = document.createElement('span');
+  a.href = game.href;
+  text.textContent = game.name; blurb.textContent = game.blurb; best.className = 'best';
+  text.appendChild(blurb); a.appendChild(text); a.appendChild(best); li.appendChild(a); list.appendChild(li);
+  a.addEventListener('pointerenter', () => select(i));
+  a.addEventListener('focus', () => select(i));
+  return { a, best };
+});
+
+let sel = 0;
+function select(i) {
+  sel = (i + links.length) % links.length;
+  links.forEach((l, n) => l.a.classList.toggle('sel', n === sel));
+}
+function showBest() {
+  GAMES.forEach((game, i) => {
+    let n = 0;
+    try { n = Number(localStorage.getItem(game.bestKey)) || 0; } catch (e) {}
+    links[i].best.textContent = 'Best ' + n;
+  });
+}
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const step = { ArrowUp: -1, KeyW: -1, ArrowDown: 1, KeyS: 1 }[e.code];
+  if (step) { e.preventDefault(); select(sel + step); links[sel].a.focus(); }
+  else if ((e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') && !e.repeat) {
+    e.preventDefault(); links[sel].a.click();
+  }
+});
+window.addEventListener('pageshow', showBest);   // coming back from a game may restore a cached page
+select(0); showBest(); links[0].a.focus();
+})();
+</script>
+</body>
+</html>

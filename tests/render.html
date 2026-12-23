@@ -1,0 +1,31 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Crane renderer fixtures</title>
+<style>body{margin:0;background:#222;color:#aaa;font:12px monospace}.b{width:960px;height:720px;margin:4px;display:inline-block;vertical-align:top}canvas{display:block}</style>
+<!-- ?scene=0..3 shows one; ?zoom=N,x,y magnifies around a logical point; no query shows all. window.sim.js is used by scene 3 (?steps=N). -->
+<div id="out"></div><pre id="log"></pre>
+<script src="../crane/render.js"></script><script src="render-fixture.js"></script>
+<script src="../shared/physics.js"></script><script src="../crane/sim.js"></script>
+<script>
+const F = PA.RenderFixture, q = new URLSearchParams(location.search), T = F.toy;
+const V = o => Object.assign({ t: 1, dt: 0.016, score: 120, best: 480, time: 43.2, state: 'play', message: '', shake: 0 }, o);
+const scenes = [
+  () => { const n = Object.keys(F.SHAPES), s = F.sim(n.map((k, i) => T(k, 40 + (i % 6) * 48, 78 + (i / 6 | 0) * 48, 17)), { tx: 250, cx: 262, cy: 160, open: 1 }); n.forEach((k, i) => s.toys.push(T(k, 100 + (i % 6) * 26, 195 + (i / 6 | 0) * 22, 10))); return [s, V()]; },
+  () => [F.sim([T('flat', 110, 217, 18, '#ff4d4d'), T('sag', 152, 213, 19, '#ffd23f'), T('lumpy', 190, 208, 17, '#3fd0ff'), T('shear', 226, 211, 16, '#5fe06a'), T('rest', 262, 208, 18, '#ff8ad8'), T('rot90', 288, 209, 16, '#ff9a3c'),
+    T('lumpy', 130, 189, 15, '#a98bff'), T('bend', 172, 178, 17, '#ff4d4d'), T('rot180', 244, 180, 16, '#ffd23f'), T('pinched', 209, 117, 13, '#5fe06a', true), T('rest', 40, 214, 13, '#3fd0ff')], { open: 0.1 }), V({ time: 8 })],
+  () => [F.sim([T('rest', 200, 208, 18), T('flat', 120, 217, 18), T('tall', 270, 200, 16)], { tx: 150, cx: 170, cy: 150, slack: 22, open: 1 }), V({ state: 'over' })],
+  () => {
+    const s = PA.CraneSim.create({ seed: +(q.get('seed') || 3) }), n = +(q.get('steps') || 240), dn = +(q.get('down') || 0), L = +(q.get('right') || 0), up = +(q.get('up') || 0);
+    for (let i = 0; i < n; i++) s.step(1 / 60, { left: false, right: i < L, down: i >= L && i < L + dn, up: i > L + dn + 40 && i < L + dn + 40 + up, closed: i > L + dn + 10 });
+    return [s, V({ state: q.get('state') || 'play' })];
+  }];
+const pick = q.has('scene') ? [+q.get('scene')] : [0, 1, 2];
+for (const i of pick) {
+  const d = document.createElement('div'); d.className = 'b'; const c = document.createElement('canvas'); d.append(c); out.append(d);
+  const [s, v] = scenes[i](), r = PA.CraneRender.create(c); r.draw(s, v);
+  const t0 = performance.now(); for (let j = 0; j < 200; j++) r.draw(s, v); const el = performance.now() - t0;
+  const px = new Uint32Array(76800), sc = PA.CraneRender.Scene(px), t1 = performance.now(); for (let j = 0; j < 300; j++) sc.draw(s, v);
+  log.textContent += `raster only ${((performance.now() - t1) / 300).toFixed(2)} ms; `;
+  if (v.score) { v.score += 50; r.draw(s, v); v.dt = 0.1; r.draw(s, v); r.draw(s, v); }
+  log.textContent += `scene ${i}: ${(el / 200).toFixed(2)} ms/draw, ${s.toys.length} toys, scale ${r.scale}\n`;
+  if (q.has('zoom')) { const [z, x, y] = q.get('zoom').split(',').map(Number); d.style.overflow = 'hidden'; c.style.transformOrigin = '0 0'; c.style.transform = `scale(${z}) translate(${-x * 3}px,${-y * 3}px)`; }
+}
+</script>
