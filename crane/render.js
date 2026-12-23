@@ -478,11 +478,13 @@ function Scene(px) {
       R.clear();
       const b = sim.bounds;
       cabinet(b);
+      if (view.fx) view.fx.back(R, sim);
       let id = 0;
       for (const t of sim.toys) if (!t.held) toy(t, ++id, view);
       for (const t of sim.toys) if (t.held) toy(t, ++id, view);
       shell(b);
       wire(sim); trolley(sim); claw(sim);
+      if (view.fx) view.fx.front(R, sim);
     }
   };
 }

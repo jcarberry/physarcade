@@ -7,7 +7,7 @@
   const MASTER = 0.7;          // applied after the limiter
   const MAX_VOICES = 12;
   const MIN_GAP = { thud: 0.04, clink: 0.06, tick: 0.03 };   // physics contacts can fire many times a frame
-  const PRIORITY = { thud: 0, clink: 0, tick: 0, grab: 1, slip: 1, start: 2, delivered: 2, over: 2 };
+  const PRIORITY = { thud: 0, clink: 0, tick: 0, grab: 1, slip: 1, start: 2, delivered: 2, over: 2, combo: 2, crumble: 1 };
   const MOTOR = {
     // wave, base Hz, Hz added at full level, lowpass Hz, peak gain
     trolley: { type: 'sawtooth', f: 48, df: 34, cut: 320, gain: 0.07 },
@@ -100,6 +100,13 @@
       lfo.frequency.value = 7; depth.gain.value = 9;
       lfo.connect(depth); depth.connect(o.frequency);
       start(v, lfo, v.t + 0.15, 0.42);
+    },
+    combo(v, p) {                                // p = how high the multiplier is: each level a whole tone up
+      const f = 440 * Math.pow(2, Math.round(p * 7) / 6);
+      [1, 1.5, 2].forEach((m, i) => tone(v, { type: 'square', f: f * m, at: 0.28 + i * 0.05, dur: 0.09, peak: 0.05 + 0.04 * p, cut: 3200 }));
+    },
+    crumble(v, p) {
+      [220, 174.6, 130.8].forEach((f, i) => tone(v, { type: 'square', f, at: i * 0.06, dur: 0.1, peak: 0.05 + 0.03 * p, cut: 900 }));
     },
     delivered(v, p) {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>

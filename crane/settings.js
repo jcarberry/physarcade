@@ -14,7 +14,7 @@ const many = (def, min, max, step) => ({ def, min, max, step, count: true });
 const times = (min, max) => ({ def: 1, min, max, step: 0.05 });
 const PARAMS = {
   time:     { group: 'Round', name: 'Time', ...many(60, 30, 300, 15), late: true, text: clock },
-  goal:     { group: 'Round', name: 'Max score', ...many(0, 0, 500, 25), late: true, text: v => v ? String(v) : 'Off' },
+  goal:     { group: 'Round', name: 'Max score', ...many(0, 0, 1000, 50), late: true, text: v => v ? String(v) : 'Off' },
   bags:     { group: 'Bags', name: 'Count', ...many(12, 1, 24, 1), late: true },
   bagsize:  { group: 'Bags', name: 'Size', ...many(0.8, 0.6, 1.5, 0.05), shape: 'bagSize', always: true, text: v => 'x' + +v.toFixed(2) },
   bagvar:   { group: 'Bags', name: 'Size mix', ...many(2.5, 0, 4, 0.25), shape: 'spread', always: true, text: v => 'x' + +v.toFixed(2) },

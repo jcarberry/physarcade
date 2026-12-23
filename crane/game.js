@@ -27,15 +27,15 @@ const wireOut = sim => {
   return n;
 };
 
-// env = { makeSim(seed), seed?, settings?, paused?, kinds, audio, storage, mute, touch, quit() }. No DOM in here, so node can drive it.
+// env = { makeSim(seed), seed?, settings?, combo?, paused?, kinds, audio, storage, mute, touch, quit() }. No DOM in here, so node can drive it.
 function createGame(env) {
-  const audio = env.audio;
+  const audio = env.audio, combo = env.combo;
   let silent = !!env.mute;                      // ?mute must not overwrite the saved mute preference
   const play = (name, power) => { if (!silent && audio) audio.play(name, power); };
   const motor = (kind, level) => { if (audio) audio.motor(kind, silent ? 0 : level); };
 
   const input = { left: false, right: false, up: false, down: false, closed: false, x: 0, y: 0 };
-  const view = { t: 0, dt: 0, score: 0, best: 0, time: ROUND_TIME, state: 'ready', message: '', shake: 0 };
+  const view = { t: 0, dt: 0, score: 0, best: 0, time: ROUND_TIME, state: 'ready', message: '', shake: 0, fx: combo && combo.fx };
   const held = new Map();                       // source (key code / pointer) -> direction
   const kindOf = new Map();                     // toy id -> kind, in case 'delivered' only names an id
   const setting = (k, def) => env.settings ? env.settings.get(k) : def;
@@ -75,7 +75,7 @@ function createGame(env) {
     letGo(); input.closed = false;
     Object.assign(view, { dt: 0, score: 0, time: setting('time', ROUND_TIME), state: 'ready', shake: 0 });
     view.message = idleMessage();
-    kindOf.clear();
+    kindOf.clear(); if (combo) combo.reset();
     for (const t of sim.toys) kindOf.set(t.id, t.kind);
   }
   function start() {
@@ -84,6 +84,7 @@ function createGame(env) {
     play('start');
   }
   function finish() {
+    if (combo) combo.end();
     view.state = 'over'; view.message = idleMessage(); msgT = 0;
     letGo();                                      // a carried toy just hangs
     play('over');
@@ -152,10 +153,11 @@ function createGame(env) {
       if (!pending) spawnT = SPAWN_DELAY;
       pending++;
       if (view.state !== 'play') return;
-      const k = env.kinds[kindFor(ev)], value = k ? k.value : 0;
+      const k = env.kinds[kindFor(ev)], times = combo ? combo.hit(ev.toy, sim) : 1, value = (k ? k.value : 0) * times;
+      if (combo) { view.shake = Math.max(view.shake, 0.4 * combo.mult); play('combo', (combo.mult - 2) / (PA.Combo.MAX - 2)); }
       view.score += value; view.time += TIME_BONUS;
       tickAt = Math.min(TICK_FROM, Math.ceil(view.time) - 1);   // bonus time can lift us out of the countdown
-      say('+' + value + '   +' + TIME_BONUS + 's');
+      say('+' + value + (times > 1 ? '  x' + times : '') + '   +' + TIME_BONUS + 's');
       if (view.score > view.best) {
         view.best = view.score;
         if (custom) customBest = view.best; else { savedBest = view.best; saveBest(); }
@@ -176,6 +178,7 @@ function createGame(env) {
     for (const t of sim.toys) kindOf.set(t.id, t.kind);
     for (const ev of sim.drainEvents()) handle(ev);
 
+    if (combo && combo.update(dt, view.state === 'play' && !env.paused, sim)) play('crumble', 0.5);
     if (view.state === 'play' && view.time <= tickAt && tickAt >= 1) {
       tickAt = Math.ceil(view.time) - 1;
       play('tick');
@@ -229,7 +232,7 @@ function boot() {
   const audio = PA.Audio;
   const settings = PA.CraneSettings.create(storage);
   const env = {
-    makeSim: s => PA.CraneSim.create(settings.simOptions(s)), settings, paused: false, seed, kinds: PA.CraneSim.KINDS, audio, storage,
+    makeSim: s => PA.CraneSim.create(settings.simOptions(s)), settings, combo: PA.Combo.create(), paused: false, seed, kinds: PA.CraneSim.KINDS, audio, storage,
     mute: q.has('mute'), touch: coarse, quit: () => { location.href = MENU_URL; }
   };
   const game = createGame(env);
@@ -288,7 +291,7 @@ function boot() {
   window.addEventListener('resize', () => renderer.resize());
   renderer.resize();
 
-  window.__crane = { get sim() { return game.sim; }, input: game.input, view: game.view, restart: game.restart, settings };
+  window.__crane = { get sim() { return game.sim; }, input: game.input, view: game.view, restart: game.restart, settings, combo: env.combo };
 
   let off = false;
   function greyOut() {                                                       // time up: show that the controls are dead

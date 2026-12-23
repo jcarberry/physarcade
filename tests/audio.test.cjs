@@ -68,7 +68,7 @@ globalThis.AudioContext = FakeContext;
   const ctx = new FakeContext();
   A._attach(ctx);
   for (const name of A.names) for (const p of [0, 0.5, 1, 7, -3, NaN, undefined]) { ctx.currentTime += 2; A.play(name, p); }
-  assert.deepStrictEqual(A.names.sort(), ['clink', 'delivered', 'grab', 'over', 'slip', 'start', 'thud', 'tick']);
+  assert.deepStrictEqual(A.names.sort(), ['clink', 'combo', 'crumble', 'delivered', 'grab', 'over', 'slip', 'start', 'thud', 'tick']);
   const before = log.nodes.length;
   for (const name of ['nope', 'toString', '__proto__']) { A.play(name); A.motor(name, 1); }
   assert.strictEqual(log.nodes.length, before);

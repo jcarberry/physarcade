@@ -246,7 +246,7 @@ const tests = {
     ctx.window = ctx; ctx.localStorage = { getItem: () => null, setItem() {} };
     Object.assign(ctx, target(winL));
     vm.createContext(ctx);
-    for (const file of ['crane/settings.js', 'crane/game.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), ctx);
+    for (const file of ['crane/combo.js', 'crane/settings.js', 'crane/game.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), ctx);
     const hook = ctx.__crane, frame = () => { now += 1000; raf(now); };
     assert.strictEqual(hook.sim.seed, 5);
     let prevented = 0;

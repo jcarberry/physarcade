@@ -49,7 +49,7 @@ try {
     assert(s.peak >= 0.02 && s.peak <= 1, `${name}: peak ${s.peak}`);
     if (!name.startsWith('motor') && name !== 'everything') assert(s.tail < 0.001, name + ': does not end silent');
   }
-  assert.strictEqual(Object.keys(results).length, 19);
+  assert.strictEqual(Object.keys(results).length, 23);
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
