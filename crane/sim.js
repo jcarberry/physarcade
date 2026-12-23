@@ -36,13 +36,52 @@ const KINDS = {
   plum:    { color: '#b48cff', r: 20, value: 40, lumps: [{ r: 7.6, m: 1.15 }, { r: 6.6, m: 0.85 }, { r: 6.2, m: 0.75 }, { r: 6, m: 0.7 }, { r: 5.4, m: 0.55 }] },
   boulder: { color: '#ff9a4a', r: 22, value: 60, lumps: [{ r: 8.6, m: 1.4 }, { r: 7.4, m: 1 }, { r: 7, m: 0.9 }, { r: 6.4, m: 0.75 }, { r: 6, m: 0.7 }] },
 };
+const LOAD = 3;                                                       // times normal weight before the cloth is stiffened to cope
+const BALL_MIN = 2.4;                                                 // smaller ones slip through cloth under load
+const N_MAX = 14, R_MAX = 30, R_MIN = 7;                               // most balls in a bag; largest toy the chute swallows; smallest
+// How much of the bag's area that many balls may fill and still move about (81..90% of the tightest packing of n discs in a disc).
+const ROOM = [0, 0.6, 0.42, 0.55, 0.58, 0.58, 0.57, 0.64, 0.6, 0.57, 0.57, 0.58, 0.59, 0.59, 0.6];
+const num = (v, d) => { v = +v; return Number.isFinite(v) ? v : d; };
+// undefined when it asks for nothing special, so the plain game takes the plain path
+function cleanShape(q) {
+  if (!q) return undefined;
+  const c = { beans: clamp(num(q.beans, 4), 0, 10), beanSize: clamp(num(q.beanSize, 1), 0.3, 2), beanMass: clamp(num(q.beanMass, 1), 0.1, 6), bagSize: clamp(num(q.bagSize, 1), 0.4, 2) };
+  return c.beans === 4 && c.beanSize === 1 && c.beanMass === 1 && c.bagSize === 1 ? undefined : c;
+}
+// What a bag of this kind with `count` balls is made of. Pure: kind + shape + count always give the same bag.
+// More balls than usual share the usual filling, so they get smaller; fewer keep their size and leave the bag emptier.
+// Balls too big for the bag are shrunk to fit.
+function recipe(kind, shape, count) {
+  const K = KINDS[kind], L = K.lumps, base = L.length, c = cleanShape(shape); let w = 0; for (const l of L) w += l.m;
+  if (count === undefined) count = c ? Math.round(c.beans * base / 4) : base;
+  count = clamp(Math.round(num(count, base)), 0, N_MAX);
+  if (!c && count === base) return { color: K.color, r: K.r, lumps: L, shell: w };
+  const q = c || { beanSize: 1, beanMass: 1, bagSize: 1 }, r = clamp(K.r * q.bagSize, R_MIN, R_MAX), s = r / K.r, lumps = []; let full = 0, got = 0;
+  for (let i = 0; i < count; i++) { const l = L[i % base]; full += l.r * l.r; got += l.m; }
+  let area = 0; for (const l of L) area += l.r * l.r;
+  const share = Math.min(1, area / full), z = s * Math.sqrt(share), fit = Math.min(q.beanSize, Math.sqrt(ROOM[count] * r * r / (full * z * z)));
+  const tiny = Math.min(BALL_MIN, Math.sqrt(ROOM[count] / count) * r);
+  const mk = q.beanMass * s * s * Math.min(1, w / got);
+  for (let i = 0; i < count; i++) { const l = L[i % base]; lumps.push({ r: Math.min(Math.max(l.r * z * fit, tiny), r * 0.78), m: l.m * mk }); }
+  return { color: K.color, r, lumps, shell: Math.max(w * s * s, got * mk) };        // shell: what the cloth's weight is reckoned from
+}
+const sides = r => Math.min(28, 2 * Math.round(r * 0.55 + 1.9));
+function template(kind, shape, count) {
+  const t = recipe(kind, shape, count), n = sides(t.r);
+  return { color: t.color, r: t.r, restSkin: Array.from({ length: n }, (_, i) => { const a = i / n * 2 * Math.PI; return { x: Math.cos(a) * t.r, y: Math.sin(a) * t.r }; }), lumps: t.lumps.map(l => ({ r: l.r, m: l.m })) };
+}
 const DECK = ['pip', 'bun', 'moss', 'blob', 'plum', 'boulder', 'bun', 'moss', 'blob'];
 
 function create(opts) {
   opts = opts || {};
   const P = Object.assign({}, TUNE, opts.tune), rand = rng(opts.seed === undefined ? 1 : opts.seed);
-  const bagP = Object.assign({ skin: SKIN }, P);
-  let nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false;
+  const shape = cleanShape(opts.shape), bagP = Object.assign({ skin: SKIN }, P);
+  // sim.tune may be changed at any time. The hold of a resting bag follows gravity and friction, or toys would hang on light worlds.
+  const refresh = () => { Object.assign(bagP, P); const g = P.gravity / 500; bagP.calm = P.calm * g; bagP.yield = P.yield * g * Math.min(1, P.muBag / 0.7); };
+  const rollCount = kind => {                                          // average as asked for, with a little variety from bag to bag
+    const m = shape.beans * KINDS[kind].lumps.length / 4; return Math.floor((m < 1 ? m : m + (rand() - 0.5)) + rand());
+  };
+  let ticks = 0, nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false;
   let events = [];
   const emit = (type, x, y, power, toy) => { if (!muted) events.push({ type, x, y, power: clamp(power, 0, 1), toy }); };
 
@@ -63,10 +102,10 @@ function create(opts) {
     if (!deck.length) { deck = DECK.slice(); for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)), t = deck[i]; deck[i] = deck[j]; deck[j] = t; } }
     return deck.pop();
   }
-  function place(kind, x, y, angle) {
-    const K = KINDS[kind], balls = K.lumps.reduce((s, l) => s + l.m, 0);
-    const b = new Bag({ x, y, angle, r: K.r, n: 2 * Math.round(K.r * 0.55 + 1.9), lumps: K.lumps, skinMass: balls * P.skinShare / (1 - P.skinShare), gap: GAP });
-    b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0; b.lie = 0;
+  function place(kind, x, y, angle, count) {
+    const K = recipe(kind, shape, count);
+    const b = new Bag({ x, y, angle, r: K.r, n: sides(K.r), lumps: K.lumps, skinMass: K.shell * P.skinShare / (1 - P.skinShare), gap: GAP, pack: !!shape });
+    b.weight = K.shell / KINDS[kind].lumps.reduce((s, l) => s + l.m, 0); b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0; b.lie = 0; b.gain = 0;
     const toy = {
       id: nextId++, kind, color: K.color, skin: pts(b.n), restSkin: Array.from({ length: b.n }, (_, i) => ({ x: b.rx[i], y: b.ry[i] })),
       lumps: K.lumps.map(l => ({ x: 0, y: 0, r: l.r, m: l.m })), x, y, angle, mass: b.mass, held: false, squash: 0,
@@ -76,7 +115,7 @@ function create(opts) {
   }
   sim.spawnToy = kind => {
     if (!KINDS[kind]) kind = pickKind();
-    const r = KINDS[kind].r, a = B.chuteRight + r + 6, z = B.right - r - 3;
+    const count = shape && rollCount(kind), r = recipe(kind, shape, count).r, a = B.chuteRight + r + 6, z = B.right - r - 3;
     let bx = a, by = -r - 6, best = -1e9;                              // the clearest of a few random spots, away from the claw
     for (let i = 0; i < 10; i++) {
       const x = a + rand() * (z - a); let room = Math.min(60, Math.abs(x - grip.hx) - 30);
@@ -85,7 +124,7 @@ function create(opts) {
       if (room > best) { best = room; bx = x; }
     }
     for (const b of bags) if (Math.abs(b.cx - bx) < r + b.R + 2 && b.y0 - r - 3 < by) by = b.y0 - r - 3;
-    return place(kind, bx, by, (rand() - 0.5) * 1.2);
+    return place(kind, bx, by, (rand() - 0.5) * 1.2, count);
   };
 
   function bagWorld(b) {
@@ -135,15 +174,17 @@ function create(opts) {
 
   function substep(input, s) {
     // trolley: limited acceleration, so swing can be worked against
-    const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0), want = dir * P.trolleySpeed;
-    trolley.vx += clamp(want - trolley.vx, -(dir ? P.trolleyAccel : P.trolleyBrake) * H, (dir ? P.trolleyAccel : P.trolleyBrake) * H);
+    let sx = clamp(num(input.x, 0), -1, 1), sy = clamp(num(input.y, 0), -1, 1), stick = sx !== 0 || sy !== 0;
+    if (!stick) sx = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const want = sx * P.trolleySpeed;
+    trolley.vx += clamp(want - trolley.vx, -(sx ? P.trolleyAccel : P.trolleyBrake) * H, (sx ? P.trolleyAccel : P.trolleyBrake) * H);
     trolley.x += trolley.vx * H;
     const tl = B.left + 29, tr = B.right - 29;
     if (trolley.x < tl) { trolley.x = tl; trolley.vx = 0; } else if (trolley.x > tr) { trolley.x = tr; trolley.vx = 0; }
     const T = rope.top; rope.vx[T] = trolley.vx; rope.vy[T] = 0; rope.x[T] = rope.px[T] = trolley.x; rope.y[T] = rope.py[T] = B.railY;
     // winch
     const L = rope.length, loose = L - Math.hypot(trolley.x - grip.hx, B.railY - grip.hy);
-    let wv = (input.down ? P.winchDown : 0) - (input.up ? P.winchUp : 0);
+    let wv = stick ? sy * (sy > 0 ? P.winchDown : P.winchUp) : input.down && !input.up ? P.winchDown : input.up && !input.down ? -P.winchUp : 0;
     if (wv > 0 && (loose > P.slackMax || L >= WIRE_MAX || (grip.hx < B.chuteRight && grip.hy > B.floor - REACH))) wv = 0;
     if (wv < 0 && loose > 1) wv *= 1.6;                                // an unloaded winch runs faster
     if (wv < 0) wv *= clamp((P.winchMaxPull - pull) * 2, 0, 1);
@@ -185,21 +226,31 @@ function create(opts) {
     pull += (Math.max(0, rope.pull) / (CLAW.mass * P.gravity) - pull) * H * 20;
   }
 
+  function between(b) {                                               // is the bag caged by the shut jaws, or touching and hanging from them?
+    const dx = b.cx - grip.hx, dy = b.cy - grip.hy, c = Math.cos(grip.a), s = Math.sin(grip.a);
+    const u = Math.abs(dx * c + dy * s), v = dy * c - dx * s;
+    return v > 6 && ((u < 14 && v < REACH) || (b.touch > 0 && u < 20 && v < REACH + b.R * 0.9));
+  }
   function tick(input) {
+    ticks++;
     if (!!input.closed !== wasClosed) { wasClosed = !!input.closed; emit('motor', grip.hx, grip.hy, 0.6); }
     for (let s = 0; s < SUB; s++) substep(input, s);
     clinkQuiet -= TICK;
     for (let i = bags.length - 1; i >= 0; i--) {
       const b = bags[i], toy = sim.toys[i];
-      b.rescue();
+      b.load = Math.max(1, b.weight * P.gravity / 500 / LOAD); b.rescue(); if ((ticks + i * 7) % 30 === 0) b.untangle(3);
       b.lie = b.by && b.touch <= 0 ? b.lie + TICK : 0; b.by = false; b.lying = b.lie > 0.4; b.floor -= TICK; b.touch -= TICK; b.quiet -= TICK;
       b.support += (b.lift / (H * H) / SUB / (b.mass * P.gravity) - b.support) * TICK * 14; b.lift = 0;
       // thud: velocity jumped away from its recent average by more than falling explains
       const dv = Math.hypot(b.cvx - b.rvx, b.cvy - b.rvy - P.gravity * 0.03);
       b.rvx += (b.cvx - b.rvx) * TICK / 0.03; b.rvy += (b.cvy - b.rvy) * TICK / 0.03;
       if (dv > 45) { if (b.quiet <= 0) emit('thud', b.cx, b.cy, dv / 260 * Math.sqrt(b.mass / 4), toy); b.quiet = 0.15; }
-      const held = b.touch > 0 && b.floor <= 0 && b.support > (toy.held ? 0.25 : 0.6);
-      if (held && !toy.held) { toy.held = true; b.lost = 0; emit('grab', b.cx, b.cy, 0.5, toy); }
+      // Held starts when the jaws have carried most of the weight, off the floor, for a moment. After that it lasts as long as the
+      // jaws are shut round the toy, even if it is set down; it ends when they open or the toy is out of them.
+      const lifted = b.touch > 0 && b.floor <= 0 && b.support > (toy.held ? 0.25 : 0.6);
+      const held = lifted || (toy.held && !!input.closed && between(b));
+      b.gain = held ? b.gain + TICK : 0;
+      if (held && !toy.held) { if (b.gain > 0.15) { toy.held = true; b.lost = 0; emit('grab', b.cx, b.cy, 0.5, toy); } }
       else if (!held && toy.held && (b.lost += TICK) > 0.12) {
         toy.held = false; if (b.cx > B.chuteRight || input.closed) emit('slip', b.cx, b.cy, 0.5, toy);
       } else if (held) b.lost = 0;
@@ -230,6 +281,7 @@ function create(opts) {
 
   const NONE = {};
   sim.step = (dt, input) => {
+    refresh();
     acc += dt > 0 ? Math.min(dt, 0.25) : 0;                            // NaN and negatives fall through to 0
     while (acc >= TICK - 1e-9) { acc -= TICK; tick(input || NONE); sim.stats.stepped++; }
     sync();
@@ -238,7 +290,7 @@ function create(opts) {
   sim._ = { rope, grip, bags, place };                                 // for tests
 
   // start with a settled pile
-  muted = true;
+  muted = true; refresh();
   const n = opts.toys === undefined ? 8 : opts.toys;
   const first = Array.from({ length: n }, pickKind).sort((a, b) => KINDS[b].r - KINDS[a].r);      // big ones at the bottom
   for (let i = 0; i < n; i++) { sim.spawnToy(first[i]); for (let k = 0; k < 60; k++) tick(NONE); }
@@ -247,6 +299,6 @@ function create(opts) {
   return sim;
 }
 
-PA.CraneSim = { create, KINDS, TUNE, CLAW };
+PA.CraneSim = { create, template, KINDS, TUNE, CLAW };
 if (typeof module !== 'undefined') module.exports = PA;
 })();

@@ -34,7 +34,7 @@ function createGame(env) {
   const play = (name, power) => { if (!silent && audio) audio.play(name, power); };
   const motor = (kind, level) => { if (audio) audio.motor(kind, silent ? 0 : level); };
 
-  const input = { left: false, right: false, up: false, down: false, closed: false };
+  const input = { left: false, right: false, up: false, down: false, closed: false, x: 0, y: 0 };
   const view = { t: 0, dt: 0, score: 0, best: 0, time: ROUND_TIME, state: 'ready', message: '', shake: 0 };
   const held = new Map();                       // source (key code / pointer) -> direction
   const kindOf = new Map();                     // toy id -> kind, in case 'delivered' only names an id
@@ -43,13 +43,18 @@ function createGame(env) {
   try { view.best = Math.max(0, Math.floor(Number(env.storage.getItem(BEST_KEY)) || 0)); } catch (e) {}
   const saveBest = () => { try { env.storage.setItem(BEST_KEY, String(view.best)); } catch (e) {} };
 
-  const idleMessage = () => view.state === 'ready' ? (env.touch ? 'Press a button to start' : 'Move to start')
+  const idleMessage = () => view.state === 'ready' ? (env.touch ? 'Move the stick to start' : 'Move to start')
     : view.state === 'over' ? (view.score > startBest ? 'New best ' + view.score + '! ' : 'Time up! ') + (env.touch ? 'Tap New round' : 'Press R') : '';
   const say = text => { view.message = text; msgT = MSG_TIME; };
 
   function sync() {
     for (const d of DIRS) input[d] = false;
     for (const d of held.values()) input[d] = true;
+  }
+  // nothing held, stick centred; the claw stays as it is
+  function letGo() {
+    held.clear(); sync(); input.x = input.y = 0;
+    if (env.releaseStick) env.releaseStick();
   }
   function restart() {
     // a fixed ?seed replays the same pile; otherwise every round gets a new one
@@ -58,7 +63,7 @@ function createGame(env) {
     sim = env.makeSim(seed);
     pending = 0; spawnT = 0; msgT = 0; tickAt = TICK_FROM; startBest = view.best;
     prevLen = wireOut(sim); winch = trolley = 0; lastThud = lastClink = -1;
-    input.closed = false;
+    letGo(); input.closed = false;
     Object.assign(view, { dt: 0, score: 0, time: ROUND_TIME, state: 'ready', shake: 0 });
     view.message = idleMessage();
     kindOf.clear();
@@ -71,14 +76,22 @@ function createGame(env) {
   }
   function timeUp() {
     view.time = 0; view.state = 'over'; view.message = idleMessage(); msgT = 0;
+    letGo();                                      // a carried toy just hangs
     play('over');
   }
 
   // ---------- input ----------
-  function press(dir, source) { held.set(source, dir); sync(); start(); }
+  // once time is up the crane takes no orders until the next round
+  const off = () => view.state === 'over';
+  function press(dir, source) { if (off()) return; held.set(source, dir); sync(); start(); }
+  function stick(x, y) {
+    if (off()) return;
+    input.x = x || 0; input.y = y || 0;           // NaN counts as centred
+    if (input.x || input.y) start();
+  }
   function release(source) { held.delete(source); sync(); }
-  function toggle() { input.closed = !input.closed; start(); }
-  function blur() { held.clear(); sync(); motor('trolley', 0); motor('winch', 0); winch = trolley = 0; }
+  function toggle() { if (off()) return; input.closed = !input.closed; start(); }
+  function blur() { letGo(); motor('trolley', 0); motor('winch', 0); winch = trolley = 0; }
   function toggleMute() {
     if (!audio) return;
     if (silent) { silent = false; audio.muted = false; } else audio.muted = !audio.muted;
@@ -89,7 +102,7 @@ function createGame(env) {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     const c = e.code;
     if (KEYS[c]) {
-      if (e.repeat) { held.set(c, KEYS[c]); sync(); } else press(KEYS[c], c);
+      press(KEYS[c], c);                          // repeats too: a key held through a restart moves the crane, so it must start the clock
       return true;
     }
     if (c === 'Space') { if (!e.repeat) toggle(); return true; }
@@ -154,7 +167,7 @@ function createGame(env) {
     if (dt > 0) {
       const len = wireOut(sim), ease = Math.min(1, MOTOR_EASE * dt);
       const tl = Math.min(1, Math.abs(sim.trolley.vx) / TROLLEY_REF);
-      const wl = input.up || input.down ? Math.min(1, Math.abs(len - prevLen) / dt / WINCH_REF) : 0;
+      const wl = input.up || input.down || input.y ? Math.min(1, Math.abs(len - prevLen) / dt / WINCH_REF) : 0;
       prevLen = len;
       trolley += (tl - trolley) * ease; winch += (wl - winch) * ease;
       motor('trolley', trolley < 0.03 ? 0 : trolley);
@@ -163,10 +176,26 @@ function createGame(env) {
   }
 
   restart();
-  return { get sim() { return sim; }, input, view, restart, update, keydown, keyup, press, release, toggle, blur };
+  return { get sim() { return sim; }, input, view, restart, update, keydown, keyup, press, release, stick, toggle, blur };
 }
 
 // ---------- page wiring ----------
+// The round Grab button in chunky pixels: an SVG of row spans, coloured by css (currentColor).
+const ART = 40;                                  // art pixels across
+function pixelDisc(svg) {
+  const rows = (r, inner) => {
+    let d = '';
+    for (let y = 0; y < ART; y++) {
+      const dy = y + 0.5 - ART / 2, a = Math.round(Math.sqrt(Math.max(0, r * r - dy * dy))), b = Math.round(Math.sqrt(Math.max(0, inner * inner - dy * dy)));
+      const span = (from, to) => { if (to > from) d += 'M' + (ART / 2 + from) + ' ' + y + 'h' + (to - from) + 'v1h' + (from - to) + 'z'; };
+      if (b) { span(-a, -b); span(b, a); } else span(-a, a);
+    }
+    return d;
+  };
+  svg.setAttribute('viewBox', '0 0 ' + ART + ' ' + ART);
+  svg.innerHTML = '<path class="fill" d="' + rows(ART / 2, 0) + '"/><path class="ring" d="' + rows(ART / 2, ART / 2 - 1.5) + '"/>';
+}
+
 function boot() {
   const $ = id => document.getElementById(id);
   const cv = $('cv'), q = new URLSearchParams(location.search);
@@ -192,22 +221,31 @@ function boot() {
   window.addEventListener('blur', () => game.blur());
   cv.addEventListener('pointerdown', e => { 
     if (e.pointerType === 'touch' && !env.touch) { useTouch(); renderer.resize(); return; }   // this tap only brings up the buttons
-    if (e.button === 0 && e.isPrimary) game.toggle();                      // click or tap the game itself: open / close
+    if (e.button === 0) game.toggle();           // click or tap the game itself, with any finger: a thumb is usually on the stick
   });
   for (const el of [cv, $('padL'), $('padR')]) el.addEventListener('contextmenu', e => e.preventDefault());   // long press must not open a menu
 
-  for (const dir of DIRS) {
-    const b = $('t-' + dir);
-    b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('on'); game.press(dir, 'p' + e.pointerId); });
-    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(n, e => { b.classList.remove('on'); game.release('p' + e.pointerId); });
-  }
-  $('t-grab').addEventListener('pointerdown', e => { e.preventDefault(); game.toggle(); });
+  const stick = PA.Stick.create($('stick'), game.stick);
+  env.releaseStick = stick.release;
+  const grab = $('t-grab'), label = $('t-label');
+  pixelDisc($('t-art'));
+  grab.addEventListener('pointerdown', e => { e.preventDefault(); if (!grab.disabled) grab.classList.add('on'); game.toggle(); });
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) grab.addEventListener(n, () => grab.classList.remove('on'));
   $('t-new').addEventListener('click', () => game.restart());
+  $('t-new').addEventListener('pointerdown', e => { if (e.isPrimary === false) game.restart(); });   // only the first finger ever gets a click
 
   window.addEventListener('resize', () => renderer.resize());
   renderer.resize();
 
   window.__crane = { get sim() { return game.sim; }, input: game.input, view: game.view, restart: game.restart };
+
+  let off = false;
+  function greyOut() {                                                       // time up: show that the controls are dead
+    off = game.view.state === 'over';
+    document.documentElement.classList.toggle('over', off);
+    stick.enabled = !off; grab.disabled = off;
+    if (off) grab.classList.remove('on');
+  }
 
   let last = performance.now();
   document.addEventListener('visibilitychange', () => { last = performance.now(); if (document.hidden) game.blur(); });
@@ -215,8 +253,9 @@ function boot() {
     const dt = Math.max(0, (now - last) / 1000); last = now;
     if (!document.hidden) {
       game.update(dt);
-      const label = game.input.closed ? 'Drop' : 'Grab';
-      if ($('t-grab').textContent !== label) $('t-grab').textContent = label;
+      const text = game.input.closed ? 'Drop' : 'Grab';
+      if (label.textContent !== text) label.textContent = text;
+      if (off !== (game.view.state === 'over')) greyOut();
       renderer.draw(game.sim, game.view);
     }
     requestAnimationFrame(frame);

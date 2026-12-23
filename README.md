@@ -11,7 +11,7 @@ balls, with smiley faces that stretch as the bags deform.
 - S / W or down / up: pay out or reel in the wire
 - Space or click: close or open the claw
 - R: new round, M: mute, Esc: back to the index
-- Phone: on-screen buttons, or tap the game to work the claw
+- Phone: round analog stick on the left (push gently to crawl), Grab on the right, or tap the game to work the claw
 - Drop toys down the chute on the left. Each one scores and adds time. Mind the swing.
 
 Run locally: open `index.html`. No build step, no dependencies, no server.

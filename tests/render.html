@@ -1,26 +1,57 @@
 <!DOCTYPE html><meta charset="utf-8"><title>Crane renderer fixtures</title>
 <style>body{margin:0;background:#222;color:#aaa;font:12px monospace}.b{width:960px;height:720px;margin:4px;display:inline-block;vertical-align:top}canvas{display:block}</style>
-<!-- ?scene=0..3 shows one; ?zoom=N,x,y magnifies around a logical point; no query shows all. window.sim.js is used by scene 3 (?steps=N). -->
-<div id="out"></div><pre id="log"></pre>
+<!-- ?scene=0..5 shows one (4 = adjustable bags, 5 = eight boards at once); ?zoom=N,x,y magnifies around a logical point; no query shows all. window.sim.js is used by scene 3 (?steps=N). -->
+<div id="out"></div><pre id="log" style="clear:both"></pre>
 <script src="../crane/render.js"></script><script src="render-fixture.js"></script>
 <script src="../shared/physics.js"></script><script src="../crane/sim.js"></script>
 <script>
 const F = PA.RenderFixture, q = new URLSearchParams(location.search), T = F.toy;
 const V = o => Object.assign({ t: 1, dt: 0.016, score: 120, best: 480, time: 43.2, state: 'play', message: '', shake: 0 }, o);
 const scenes = [
-  () => { const n = Object.keys(F.SHAPES), s = F.sim(n.map((k, i) => T(k, 40 + (i % 6) * 48, 78 + (i / 6 | 0) * 48, 17)), { tx: 250, cx: 262, cy: 160, open: 1 }); n.forEach((k, i) => s.toys.push(T(k, 100 + (i % 6) * 26, 195 + (i / 6 | 0) * 22, 10))); return [s, V()]; },
+  () => { const n = F.BASIC, s = F.sim(n.map((k, i) => T(k, 40 + (i % 6) * 48, 78 + (i / 6 | 0) * 48, 17)), { tx: 250, cx: 262, cy: 160, open: 1 }); n.forEach((k, i) => s.toys.push(T(k, 100 + (i % 6) * 26, 195 + (i / 6 | 0) * 22, 10))); return [s, V()]; },
   () => [F.sim([T('flat', 110, 217, 18, '#ff4d4d'), T('sag', 152, 213, 19, '#ffd23f'), T('lumpy', 190, 208, 17, '#3fd0ff'), T('shear', 226, 211, 16, '#5fe06a'), T('rest', 262, 208, 18, '#ff8ad8'), T('rot90', 288, 209, 16, '#ff9a3c'),
     T('lumpy', 130, 189, 15, '#a98bff'), T('bend', 172, 178, 17, '#ff4d4d'), T('rot180', 244, 180, 16, '#ffd23f'), T('pinched', 209, 117, 13, '#5fe06a', true), T('rest', 40, 214, 13, '#3fd0ff')], { open: 0.1 }), V({ time: 8 })],
   () => [F.sim([T('rest', 200, 208, 18), T('flat', 120, 217, 18), T('tall', 270, 200, 16)], { tx: 150, cx: 170, cy: 150, slack: 22, open: 1 }), V({ state: 'over' })],
   () => {
-    const s = PA.CraneSim.create({ seed: +(q.get('seed') || 3) }), n = +(q.get('steps') || 240), dn = +(q.get('down') || 0), L = +(q.get('right') || 0), up = +(q.get('up') || 0);
+    const s = PA.CraneSim.create({ seed: +(q.get('seed') || 3), toys: +(q.get('toys') || 8), tune: q.has('tune') ? JSON.parse(q.get('tune')) : undefined, shape: q.has('shape') ? JSON.parse(q.get('shape')) : undefined }), n = +(q.get('steps') || 240), dn = +(q.get('down') || 0), L = +(q.get('right') || 0), up = +(q.get('up') || 0);
     for (let i = 0; i < n; i++) s.step(1 / 60, { left: false, right: i < L, down: i >= L && i < L + dn, up: i > L + dn + 40 && i < L + dn + 40 + up, closed: i > L + dn + 10 });
     return [s, V({ state: q.get('state') || 'play' })];
+  },
+  () => {                                                                      // rows: tiny, empty, packed, big; ?held=1, ?joy=1 for the other moods
+    const h = q.has('held'), B = F.bag, C = ['#ffe66b', '#ff8fd0', '#8fe36b', '#62c8ff', '#b48cff', '#ff9a4a'], c = i => C[i % 6];
+    const L = [], S = ['rest', 'flat', 'sag', 'lumpy', 'shear', 'pinched', 'tall', 'rot90', 'puddle', 'fold', 'drip'];
+    S.forEach((s, i) => L.push(B(s, 22 + i * 27, 46, 7.2, i % 4 + 1, 1, c(i), h)));
+    S.forEach((s, i) => L.push(B(s, 22 + i * 27, 72, 9, i % 3, 1.3, c(i + 2), h)));
+    ['puddle', 'fold', 'drip', 'sack', 'crushed', 'flat', 'lumpy'].forEach((s, i) => L.push(B(s, 34 + i * 42, 108, 15, 0, 1, c(i + 1), h)));
+    ['rest', 'flat', 'sag', 'tall', 'lumpy', 'bend'].forEach((s, i) => L.push(B(s, 34 + i * 48, 154, 17, 10, [0.5, 1, 1.4][i % 3], c(i + 3), h)));
+    ['rest', 'sag', 'flat', 'lumpy'].forEach((s, i) => L.push(B(s, [42, 112, 192, 268][i], 206, [30, 33, 33, 28][i], [10, 4, 10, 1][i], 1, c(i), h)));
+    const s = F.sim(L, { tx: 300, cx: 300, cy: 30, open: 0 }); s.claw.prongs = [s.claw.prongs[0].map(() => ({ x: 300, y: 30 })), s.claw.prongs[1].map(() => ({ x: 300, y: 30 }))];
+    return [s, V()];
   }];
-const pick = q.has('scene') ? [+q.get('scene')] : [0, 1, 2];
+if (q.get('scene') === '5') {                                                  // versus: 1 large + 7 small boards, small ones redrawn every other frame
+  const bs = [], N = +(q.get('toys') || 9);
+  for (let i = 0; i < 8; i++) {
+    const d = document.createElement('div'), c = document.createElement('canvas'), w = i ? 320 / devicePixelRatio : 960, sim = PA.CraneSim.create({ seed: i + 1, toys: N });
+    d.style.cssText = `width:${w}px;height:${w * 0.75}px;margin:2px;float:left`; d.append(c); out.append(d);
+    for (let j = 0; j < 150; j++) sim.step(1 / 60, { closed: false });
+    bs.push({ sim, r: PA.CraneRender.create(c, { hud: !i }), v: V({ score: i * 10 }) });
+  }
+  let f = 0, cost = 0, worst = 0, warm = 30, M = 240; const gaps = []; let last = performance.now();
+  const tick = () => {
+    const t0 = performance.now(); gaps.push(t0 - last); last = t0;
+    bs.forEach((b, i) => { b.v.t = f / 60; if (!i || (i + f) % 2) b.r.draw(b.sim, b.v); });
+    const ms = performance.now() - t0; if (f >= warm) { cost += ms; worst = Math.max(worst, ms); }
+    if (++f < M + warm) return requestAnimationFrame(tick);
+    gaps.sort((a, b) => a - b);
+    log.textContent = document.title = `versus: ${(cost / M).toFixed(2)} ms script per frame, worst ${worst.toFixed(2)}, median frame gap ${gaps[gaps.length >> 1].toFixed(1)} ms, toys ${bs[0].sim.toys.length}`;
+  };
+  tick();
+}
+const pick = q.get('scene') === '5' ? [] : q.has('scene') ? [+q.get('scene')] : [0, 1, 2];
 for (const i of pick) {
   const d = document.createElement('div'); d.className = 'b'; const c = document.createElement('canvas'); d.append(c); out.append(d);
   const [s, v] = scenes[i](), r = PA.CraneRender.create(c); r.draw(s, v);
+  if (q.has('joy')) { for (const t of s.toys) t.held = true; r.draw(s, v); for (const t of s.toys) t.held = false; v.dt = 0; }
   const t0 = performance.now(); for (let j = 0; j < 200; j++) r.draw(s, v); const el = performance.now() - t0;
   const px = new Uint32Array(76800), sc = PA.CraneRender.Scene(px), t1 = performance.now(); for (let j = 0; j < 300; j++) sc.draw(s, v);
   log.textContent += `raster only ${((performance.now() - t1) / 300).toFixed(2)} ms; `;

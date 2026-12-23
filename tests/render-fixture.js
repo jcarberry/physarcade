@@ -35,6 +35,22 @@ function sim(toys, opt) {
   return { bounds: { left: 14, right: 306, floor: 226, railY: 22, chuteLeft: 14, chuteRight: 66, chuteTop: 176 }, trolley: { x: o.tx, y: 22, vx: 0 }, wire, tension: 1,
     claw: { x: o.cx, y: o.cy, vx: 0, vy: 0, angle: an, open: o.open, squeeze: 0, prongs: [prong(-1), prong(1)] }, toys, step() {}, drainEvents: () => [] };
 }
-PA.RenderFixture = { SHAPES, toy, sim };
+const BASIC = Object.keys(SHAPES);             // ordinary deformations, without the floppy extremes below
+// Bags across the adjustable range: any radius, 0-10 beans of any size, and cloth floppy enough to lie flat or hang in half.
+Object.assign(SHAPES, {
+  puddle: (p, r) => ({ x: p.x * 1.45, y: p.y / r * (3.2 + r * 0.05) + Math.sin(p.x / r * 4) * 0.8 }),
+  fold: (p, r) => { const a = p.x / r * 1.35, R = r * 0.75 - p.y / r * 3.6; return { x: Math.sin(a) * R * 0.8, y: r * 0.3 - Math.cos(a) * R * 1.5 }; },
+  drip: (p, r) => ({ x: p.x * (0.55 - 0.3 * p.y / r * -1) * 0.9, y: p.y * 1.5 }),
+  sack: (p, r) => ({ x: p.x * (0.75 + 0.35 * p.y / r), y: Math.min(p.y * 1.15, r * 0.7) })
+});
+function bag(shape, x, y, r, beans, beanSize, color, held) {
+  const t = toy(shape, x, y, r, color, held), f = SHAPES[shape], br = Math.min(0.34, 0.72 / Math.sqrt(beans || 1)) * r * (beanSize || 1);
+  t.lumps = Array.from({ length: beans }, (_, i) => {
+    const a = i * 2.4, d = beans < 2 ? 0 : Math.sqrt((i + 0.5) / beans) * (r - br) * 0.95, q = f({ x: Math.cos(a) * d, y: Math.sin(a) * d }, r);
+    return { x: q.x + x, y: q.y + y, r: br, m: 1 };
+  });
+  return t;
+}
+PA.RenderFixture = { SHAPES, BASIC, toy, bag, sim };
 if (typeof module !== 'undefined') module.exports = PA;
 })();

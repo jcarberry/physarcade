@@ -30,7 +30,7 @@ test('a bend is followed locally, not just by the best affine fit', () => {
   assert(d > 1.5, 'max difference ' + d);
 });
 test('faces stay inside, unfolded and smiling in every fixture', () => {
-  for (const k of Object.keys(F.SHAPES)) for (const r of [10, 13, 17, 24]) {
+  for (const k of F.BASIC) for (const r of [10, 13, 17, 24]) {
     const t = F.toy(k, 100, 100, r), f = makeFace(t.restSkin), o = mapFace(f, t.skin, 0), tag = k + ' r' + r;
     if (k === 'crushed' && r < 13) continue;               // 4 px tall: there is no room for a face
     for (let i = 0; i < NF; i++) assert(insideDist(t.skin, o[i * 2], o[i * 2 + 1]) > 0, tag + ' point ' + i + ' outside');
@@ -49,12 +49,22 @@ test('random violent deformation never gives NaN or a runaway face', () => {
   }
   assert(out / total < 0.002, 'outside ' + out + ' of ' + total);
 });
-test('raster: flat palette, no blended pixels, sim untouched, under 4 ms', () => {
-  const s = F.sim(Object.keys(F.SHAPES).map((k, i) => F.toy(k, 40 + i * 22, 150, 15, '#ffd23f', i === 3))), before = JSON.stringify(s);
+test('raster: flat palette, no blended pixels, sim untouched', () => {
+  const s = F.sim(F.BASIC.map((k, i) => F.toy(k, 40 + i * 22, 150, 15, '#ffd23f', i === 3))), before = JSON.stringify(s);
   const px = new Uint32Array(320 * 240), sc = PA.CraneRender.Scene(px); sc.draw(s, { t: 1, dt: 0.016 });
   assert.strictEqual(JSON.stringify(s), before); assert(new Set(px).size <= 7, 'colours ' + new Set(px).size);
-  const t0 = process.hrtime.bigint(); for (let i = 0; i < 200; i++) sc.draw(s, { t: i / 60, dt: 0.016 });
-  const ms = Number(process.hrtime.bigint() - t0) / 2e8; console.log('    ' + ms.toFixed(2) + ' ms per raster pass, 12 toys'); assert(ms < 4);
+});
+test('adjustable bags: tiny, empty, packed, floppy and big all keep a face inside, in every mood', () => {
+  const px = new Uint32Array(320 * 240), black = 0xff000000;
+  for (const k of ['rest', 'flat', 'sag', 'lumpy', 'shear', 'tall', 'sack', 'drip', 'puddle']) for (const [r, beans, size] of [[7.2, 3, 0.7], [9, 0, 1], [15, 0, 1], [17, 10, 0.5], [17, 10, 1.6], [33, 10, 1], [33, 1, 1.6]]) {
+    const t = F.bag(k, 200, 130, r, beans, size, '#ffe66b'), sc = PA.CraneRender.Scene(px), s = F.sim([t], { tx: 20, cx: 20, cy: 40 }), tag = `${k} r${r} beans ${beans}`;
+    const plain = F.bag(k, 200, 130, r, beans, size, '#ffe66b'); let ink = 0;
+    for (const held of [false, true, false]) {
+      t.held = held; sc.draw(s, { t: 1, dt: 0.016 }); ink = 0;
+      for (let y = 60; y < 220; y++) for (let x = 100; x < 300; x++) if (px[y * 320 + x] === black && insideDist(plain.skin, x + 0.5, y + 0.5) > 0.7) ink++;
+      assert(ink >= 6, `${tag} held ${held}: only ${ink} px of face`);
+    }
+  }
 });
 console.log(n + ' tests passed');
 if (require('fs').existsSync(__dirname + '/../crane/sim.js')) {

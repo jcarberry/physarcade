@@ -27,7 +27,7 @@ function pushStatic(S, i, nx, ny, pen, mu) {
 function pushPair(A, i, B, j, min, mu) {
   let dx = A.x[i] - B.x[j], dy = A.y[i] - B.y[j], d2 = dx * dx + dy * dy;
   if (d2 >= min * min || d2 < 1e-12) return 0;
-  const d = Math.sqrt(d2), wa = A.w[i], wb = B.w[j], l = (min - d) / (wa + wb);
+  const d = Math.sqrt(d2), wa = A.w[i], wb = B.w[j], l = Math.min(min - d, 2.5) / (wa + wb);   // capped so that a deep overlap eases out, not explodes
   dx /= d; dy /= d;
   A.x[i] += dx * l * wa; A.y[i] += dy * l * wa; B.x[j] -= dx * l * wb; B.y[j] -= dy * l * wb;
   if (mu > 0) {
@@ -47,7 +47,9 @@ function nearestEdge(B, qx, qy, reach) {
   for (let j = 0, i = n - 1; j < n; i = j++) {
     const bx = X[j], by = Y[j], ex = bx - ax, ey = by - ay, gx = qx - ax, gy = qy - ay;
     if ((ay > qy) !== (by > qy) && gx < ex * gy / ey) inside = !inside;
-    let t = (gx * ex + gy * ey) / (ex * ex + ey * ey + 1e-12); t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const e2 = ex * ex + ey * ey;
+    if (gx * gx + gy * gy > 2 * (best + e2)) { ax = bx; ay = by; continue; }     // cannot be the nearest
+    let t = (gx * ex + gy * ey) / (e2 + 1e-12); t = t < 0 ? 0 : t > 1 ? 1 : t;
     const cx = gx - ex * t, cy = gy - ey * t, d2 = cx * cx + cy * cy;
     if (d2 < best) { best = d2; e = i; bt = t; }
     ax = bx; ay = by;
@@ -198,16 +200,31 @@ class Bag {
       const a = i / n * 2 * Math.PI, X = Math.cos(a) * o.r, Y = Math.sin(a) * o.r;
       this.rx[i] = X; this.ry[i] = Y; this.x[i] = o.x + X * c - Y * s; this.y[i] = o.y + X * s + Y * c; this.w[i] = n / o.skinMass;
     }
-    const far = o.r - Math.max(...o.lumps.map(l => l.r)) - 1.5;
+        const far = k ? o.r - Math.max(...o.lumps.map(l => l.r)) - 1.5 : 0;
     for (let j = 0; j < k; j++) {
       const a = j / k * 2 * Math.PI + (o.angle || 0) - 0.7, i = n + j;
       this.x[i] = o.x + Math.cos(a) * far; this.y[i] = o.y + Math.sin(a) * far; this.r[i] = o.lumps[j].r; this.w[i] = 1 / o.lumps[j].m;
     }
+    if (o.pack) this.pack(o);
     this.px.set(this.x); this.py.set(this.y);
     this.seg = 2 * o.r * Math.sin(Math.PI / n); this.area0 = Math.PI * o.r * o.r * Math.sin(2 * Math.PI / n) / (2 * Math.PI / n);
     this.cx = o.x; this.cy = o.y; this.cvx = this.cvy = 0; this.x0 = this.x1 = this.y0 = this.y1 = 0;
+    this.load = 1; this.knot = 0; this.out = 0; this.reknits = 0;
     this.rescues = 0; this.lying = this.still = false;                                       // lying: the game says it rests on something
     this.box();
+  }
+  // Spread many balls inside the round bag so that they start clear of each other: a spiral, then push overlaps apart.
+  pack(o) {
+    const { x, y, r, n, N, k } = this;
+    for (let j = 0; j < k; j++) { const a = j * 2.4 + 1, d = (o.r - r[n + j]) * Math.sqrt((j + 0.5) / k) * 0.9; x[n + j] = o.x + Math.cos(a) * d; y[n + j] = o.y + Math.sin(a) * d; }
+    for (let t = 0; t < 120; t++) {
+      for (let i = n; i < N; i++) for (let j = i + 1; j < N; j++) {
+        const dx = x[i] - x[j], dy = y[i] - y[j], d = Math.hypot(dx, dy) || 1e-3, m = (r[i] + r[j] + 0.3 - d) / 2;
+        if (m > 0) { x[i] += dx / d * m; y[i] += dy / d * m; x[j] -= dx / d * m; y[j] -= dy / d * m; }
+      }
+      const inr = o.r * Math.cos(Math.PI / n) - this.gap;
+      for (let i = n; i < N; i++) { const dx = x[i] - o.x, dy = y[i] - o.y, d = Math.hypot(dx, dy), m = Math.max(0, inr - r[i]); if (d > m) { x[i] = o.x + dx / d * m; y[i] = o.y + dy / d * m; } }
+    }
   }
   box() {
     let a = 1e9, b = -1e9, c = 1e9, d = -1e9; const { x, y, n } = this;
@@ -224,7 +241,7 @@ class Bag {
     return A / 2;
   }
   solve(h, p) {
-    const { x, y, w, n, N, r, gap } = this, ws = w[0], ih2 = 1 / (h * h);
+    const { x, y, w, n, N, r, gap } = this, ws = w[0], ih2 = 1 / (h * h * this.load);           // a very heavy filling gets cloth to match
     // cloth: springs only along the weave; compliance is small but lets the face stretch under a heavy hang
     const L = this.seg, ac = p.stretch * ih2;
     for (let i = n - 1, j = 0; j < n; i = j++) {
@@ -271,11 +288,11 @@ class Bag {
   }
   // Ball i pushes on the skin from inside.
   contain(i, th, mu) {
-    const { x, y, px, py, w, n } = this, wi = w[i];
+    const { x, y, px, py, w, n } = this, wi = w[i], th2 = th * th;
     for (let a = n - 1, b = 0; b < n; a = b++) {
       const ex = x[b] - x[a], ey = y[b] - y[a], gx = x[i] - x[a], gy = y[i] - y[a], e2 = ex * ex + ey * ey + 1e-12;
       const side = (gy * ex - gx * ey);              // > 0 inside
-      if (side > th * Math.sqrt(e2)) continue;
+      if (side > 0 && side * side > th2 * e2) continue;
       const t = clamp((gx * ex + gy * ey) / e2, 0, 1), u = 1 - t;
       let dx = gx - ex * t, dy = gy - ey * t, d = Math.sqrt(dx * dx + dy * dy);
       if (d >= th) continue;
@@ -323,12 +340,40 @@ class Bag {
     for (let i = n - 1, j = 0; j < n; i = j++) if ((y[i] > qy) !== (y[j] > qy) && qx < x[i] + (x[j] - x[i]) * (qy - y[i]) / (y[j] - y[i])) c = !c;
     return c;
   }
+  crossed() {
+    const { x, y, n } = this, o = (a, b, c) => (x[b] - x[a]) * (y[c] - y[a]) - (y[b] - y[a]) * (x[c] - x[a]);
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+      const a = i + 1, d = j + 1 === n ? 0 : j + 1; if (d === i) continue;
+      if (o(i, a, j) * o(i, a, d) < 0 && o(j, d, i) * o(j, d, a) < 0) return true;
+    }
+    return false;
+  }
+  // Call now and then. A skin knotted for several calls running is laid out afresh, small and round, about the bag's middle.
+  // Only absurd loads get here; the tests expect zero in the normal game.
+  untangle(calls) {
+    this.knot = this.crossed() || !(this.area() > 0) ? this.knot + 1 : 0;
+    if (this.knot >= calls) this.reknit();
+  }
+  reknit() {
+    const { x, y, vx, vy, n, N, r } = this, R = this.R * 0.8; let c = 1, s = 0; this.knot = 0; this.reknits++;
+    let X = 0, Y = 0; for (let i = 0; i < n; i++) { X += x[i] / n; Y += y[i] / n; }
+    if (N > n) { X = Y = 0; for (let i = n; i < N; i++) { X += x[i] / (N - n); Y += y[i] / (N - n); } }
+    { let u = 0, v = 0; for (let i = 0; i < n; i++) { u += this.rx[i] * (x[i] - X) + this.ry[i] * (y[i] - Y); v += this.rx[i] * (y[i] - Y) - this.ry[i] * (x[i] - X); } const l = Math.hypot(u, v) || 1; c = u / l; s = v / l; }
+    for (let i = 0; i < N; i++) {
+      if (i < n) { const u = this.rx[i] * 0.8, v = this.ry[i] * 0.8; x[i] = X + u * c - v * s; y[i] = Y + u * s + v * c; }
+      else { const dx = x[i] - X, dy = y[i] - Y, d = Math.hypot(dx, dy), m = Math.max(0, R - r[i] - 1); if (d > m) { x[i] = X + dx / d * m; y[i] = Y + dy / d * m; } }
+      vx[i] = this.cvx * 0.5; vy[i] = this.cvy * 0.5;
+    }
+    this.box();
+  }
   // Last resort: a ball found outside goes back to the middle at bag velocity. Counted, and the tests expect zero.
   rescue() {
+    const was = this.rescues;
     for (let i = this.n; i < this.N; i++) if (!this.contains(this.x[i], this.y[i])) {
       let X = 0, Y = 0; for (let j = 0; j < this.n; j++) { X += this.x[j]; Y += this.y[j]; }
       this.x[i] = X / this.n; this.y[i] = Y / this.n; this.vx[i] = this.cvx; this.vy[i] = this.cvy; this.rescues++;
     }
+    this.out = this.rescues > was ? this.out + 1 : 0; if (this.out > 5) { this.out = 0; this.reknit(); }   // the middle is outside too
   }
 }
 
@@ -337,7 +382,11 @@ function bagVsBag(A, B, p) {
   const th = p.skin * 2, mu = p.muBag; let touch = 0;
   // Balls meet directly through both cloths. Going through featherweight skin particles alone would be mushy.
   const g = A.gap + B.gap + th;
-  for (let i = A.n; i < A.N; i++) for (let j = B.n; j < B.N; j++) touch += pushPair(A, i, B, j, A.r[i] + B.r[j] + g, mu);
+  for (let i = A.n; i < A.N; i++) {
+    const m = A.r[i] + g - B.gap, X = A.x[i], Y = A.y[i];              // skip balls that are nowhere near the other bag
+    if (X < B.x0 - m || X > B.x1 + m || Y < B.y0 - m || Y > B.y1 + m) continue;
+    for (let j = B.n; j < B.N; j++) { const d = A.r[i] + B.r[j] + g, dx = X - B.x[j]; if (dx < d + 4 && dx > -d - 4) touch += pushPair(A, i, B, j, d, mu); }
+  }
   for (let i = 0; i < A.n; i++) touch += pushLoop(A, i, B, th, mu);
   for (let i = 0; i < B.n; i++) touch += pushLoop(B, i, A, th, mu);
   return touch > 0;

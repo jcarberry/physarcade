@@ -3,6 +3,8 @@
 //   node tools/shot.mjs <page.html[?query] | http://url> --out <dir> [--size 1280x800] [--script steps.json] [--cpu secs] [--timeout secs] [--mobile]
 // Steps: {wait:ms} {down:"KeyA"} {up:"KeyA"} {press:"Space",ms?} {click:[x,y]} {move:[x,y]} {eval:"js"} {shot:"name"} {cpu:secs}
 //        {touch:["#id" or [x,y], ...]} = the fingers now on the screen, [] lifts them all (needs --mobile)
+//        {drag:[finger, [dx,dy]]} = slide the finger put down as `finger` to dx,dy from where it landed
+//        {size:[w,h]} = resize the screen (rotation)
 // --mobile emulates a phone: touch input, coarse pointer, 3x pixels.
 // Exit: 0 ok, 1 the page logged errors, threw or failed to load a resource (404 too), 2 usage / tool failure / timeout.
 // Env: PA_EDGE = browser path, PA_SHOT_DEBUG=1 prints the temporary profile folder.
@@ -205,6 +207,14 @@ async function touch(targets) {
   }
 }
 
+async function drag(finger, [dx, dy]) {
+  const f = fingers.get(JSON.stringify(finger));
+  if (!f) throw new Error('drag: no finger down on ' + JSON.stringify(finger));
+  if (!('x0' in f)) Object.assign(f, { x0: f.x, y0: f.y });
+  Object.assign(f, { x: f.x0 + dx, y: f.y0 + dy });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [...fingers.values()] });
+}
+
 async function runStep(s) {
   if ('wait' in s) await sleep(s.wait);
   else if ('down' in s) await keyEvent(s.down, true);
@@ -217,6 +227,8 @@ async function runStep(s) {
     await mouse('mouseReleased', s.click, { button: 'left', clickCount: 1 });
   } else if ('move' in s) await mouse('mouseMoved', s.move);
   else if ('touch' in s) await touch(s.touch);
+  else if ('drag' in s) await drag(...s.drag);
+  else if ('size' in s) await metrics(...s.size);
   else if ('eval' in s) {
     const v = await evaluate(s.eval);
     console.log('eval ' + s.eval + ' => ' + (v === undefined ? 'undefined' : JSON.stringify(v)));
@@ -229,10 +241,12 @@ async function runStep(s) {
   else throw new Error('unknown step ' + JSON.stringify(s));
 }
 
+const metrics = (w, h) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: opt.mobile ? 3 : 1, mobile: !!opt.mobile });
+
 async function run() {
   await connect();
   for (const d of ['Page', 'Runtime', 'Log', 'Inspector']) await send(d + '.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: opt.mobile ? 3 : 1, mobile: !!opt.mobile });
+  await metrics(width, height);
   if (opt.mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await send('Page.bringToFront');
   const loaded = new Promise(r => { listeners['Page.loadEventFired'] = r; });
