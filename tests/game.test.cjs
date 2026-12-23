@@ -225,9 +225,9 @@ const tests = {
     const els = {}, winL = {}, docL = {};
     const target = L => ({ addEventListener: (n, f) => (L[n] = L[n] || []).push(f) });
     const fire = (L, n, e = {}) => (L[n] || []).forEach(f => f(e));
-    const classes = () => { const s = new Set(); return { s, add: c => s.add(c), remove: c => s.delete(c), toggle: (c, on) => on ? s.add(c) : s.delete(c) }; };
+    const classes = () => { const s = new Set(); return { s, add: c => s.add(c), remove: c => s.delete(c), contains: c => s.has(c), toggle: (c, on) => on ? s.add(c) : s.delete(c) }; };
     const el = () => { const L = {}; return { L, textContent: '', classList: classes(), setAttribute() {}, ...target(L) }; };
-    for (const id of ['cv', 'padL', 'padR', 'stick', 't-grab', 't-art', 't-label', 't-new']) els[id] = el();
+    for (const id of ['cv', 'padL', 'padR', 'stick', 't-grab', 't-art', 't-label', 't-new', 'settings', 'panel']) els[id] = el();
     let move, releases = 0;
     const stick = { enabled: true, release: () => { releases++; move(0, 0); } };
     const page = classes();
@@ -237,7 +237,7 @@ const tests = {
       console, location, URLSearchParams, performance: { now: () => now }, requestAnimationFrame: f => { raf = f; },
       document: { getElementById: id => els[id] || null, hidden: false, documentElement: { classList: page }, ...target(docL) },
       PA: {
-        CraneSim: { KINDS, create: o => (sim = stubSim(o.seed)) },
+        CraneSim: { KINDS, TUNE: {}, create: o => (sim = stubSim(o.seed)) },
         CraneRender: { create: () => ({ draw: () => draws++, resize() {} }) },
         Stick: { create: (where, f) => { assert.strictEqual(where, els.stick); move = f; return stick; } },
         Audio: { muted: false, play() {}, motor() {}, unlock: () => unlocked++ },
@@ -245,7 +245,8 @@ const tests = {
     };
     ctx.window = ctx; ctx.localStorage = { getItem: () => null, setItem() {} };
     Object.assign(ctx, target(winL));
-    vm.runInNewContext(fs.readFileSync(path.join(root, 'crane/game.js'), 'utf8'), ctx);
+    vm.createContext(ctx);
+    for (const file of ['crane/settings.js', 'crane/game.js']) vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), ctx);
     const hook = ctx.__crane, frame = () => { now += 1000; raf(now); };
     assert.strictEqual(hook.sim.seed, 5);
     let prevented = 0;

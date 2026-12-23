@@ -56,7 +56,7 @@ Draws the whole scene incl. HUD text. Must not mutate sim.
 `unlock()`, `muted` get/set (persisted), `play(name, power=1)` for thud, clink, grab, slip, delivered, tick, start, over;
 `motor(kind, level)` for continuous 'trolley' / 'winch' hum with level 0..1. All synthesized. Every call safe before unlock and in node.
 ## Game: crane/game.js + crane/index.html
-Round of 60 s, starts on first input. Delivered toy: score += value, time += bonus. Best score in localStorage. Keeps the pile topped up.
+Round of 60 s, starts on first input. crane/settings.js holds the player's settings (table PARAMS, same keys and ranges as Crane Versus) and the panel. Delivered toy: score += value, time += bonus. Best score in localStorage. Keeps the pile topped up.
 Debug hook: `window.__crane = {sim, view, input, restart}`; `?seed=N` and `?mute` url params.
 
 ## Ownership

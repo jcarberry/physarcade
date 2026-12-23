@@ -27,7 +27,7 @@ const wireOut = sim => {
   return n;
 };
 
-// env = { makeSim(seed), seed?, kinds, audio, storage, mute, touch, quit() }. No DOM in here, so node can drive it.
+// env = { makeSim(seed), seed?, settings?, paused?, kinds, audio, storage, mute, touch, quit() }. No DOM in here, so node can drive it.
 function createGame(env) {
   const audio = env.audio;
   let silent = !!env.mute;                      // ?mute must not overwrite the saved mute preference
@@ -38,13 +38,15 @@ function createGame(env) {
   const view = { t: 0, dt: 0, score: 0, best: 0, time: ROUND_TIME, state: 'ready', message: '', shake: 0 };
   const held = new Map();                       // source (key code / pointer) -> direction
   const kindOf = new Map();                     // toy id -> kind, in case 'delivered' only names an id
+  const setting = (k, def) => env.settings ? env.settings.get(k) : def;
+  let seed, custom, savedBest = 0, customBest = 0, goal, elapsed, reached, stale = false;    // custom: this round had changed settings, so it can't set the saved best
   let sim, pending, spawnT, msgT, tickAt, startBest, prevLen, winch, trolley, lastThud, lastClink, round = 0;
 
-  try { view.best = Math.max(0, Math.floor(Number(env.storage.getItem(BEST_KEY)) || 0)); } catch (e) {}
-  const saveBest = () => { try { env.storage.setItem(BEST_KEY, String(view.best)); } catch (e) {} };
+  try { savedBest = Math.max(0, Math.floor(Number(env.storage.getItem(BEST_KEY)) || 0)); } catch (e) {}
+  const saveBest = () => { try { env.storage.setItem(BEST_KEY, String(savedBest)); } catch (e) {} };
 
   const idleMessage = () => view.state === 'ready' ? (env.touch ? 'Move the stick to start' : 'Move to start')
-    : view.state === 'over' ? (view.score > startBest ? 'New best ' + view.score + '! ' : 'Time up! ') + (env.touch ? 'Tap New round' : 'Press R') : '';
+    : view.state === 'over' ? (reached ? 'Reached ' + goal + ' in ' + reached + '! ' : view.score > startBest ? 'New best ' + view.score + '! ' : 'Time up! ') + (env.touch ? 'Tap New round' : 'Press R') : '';
   const say = text => { view.message = text; msgT = MSG_TIME; };
 
   function sync() {
@@ -58,13 +60,20 @@ function createGame(env) {
   }
   function restart() {
     // a fixed ?seed replays the same pile; otherwise every round gets a new one
-    const seed = env.seed != null ? env.seed : (Math.random() * 0x7fffffff | 0) + round;
+    seed = env.seed != null ? env.seed : (Math.random() * 0x7fffffff | 0) + round;
     round++;
+    setUp();
+  }
+  function setUp() {
+    if (stale) { stale = false; customBest = 0; }
+    custom = !!env.settings && env.settings.count > 0;
+    goal = setting('goal', 0); elapsed = 0; reached = '';
+    view.best = custom ? customBest : savedBest;
     sim = env.makeSim(seed);
     pending = 0; spawnT = 0; msgT = 0; tickAt = TICK_FROM; startBest = view.best;
     prevLen = wireOut(sim); winch = trolley = 0; lastThud = lastClink = -1;
     letGo(); input.closed = false;
-    Object.assign(view, { dt: 0, score: 0, time: ROUND_TIME, state: 'ready', shake: 0 });
+    Object.assign(view, { dt: 0, score: 0, time: setting('time', ROUND_TIME), state: 'ready', shake: 0 });
     view.message = idleMessage();
     kindOf.clear();
     for (const t of sim.toys) kindOf.set(t.id, t.kind);
@@ -74,10 +83,20 @@ function createGame(env) {
     view.state = 'play'; view.message = ''; msgT = 0;
     play('start');
   }
-  function timeUp() {
-    view.time = 0; view.state = 'over'; view.message = idleMessage(); msgT = 0;
+  function finish() {
+    view.state = 'over'; view.message = idleMessage(); msgT = 0;
     letGo();                                      // a carried toy just hangs
     play('over');
+  }
+
+  // The player changed a setting. Tunables act at once; a pile that nobody has touched yet is simply rebuilt.
+  function applySettings(late) {
+    const playing = view.state === 'play';
+    Object.assign(sim.tune, env.settings.tune());
+    if (playing && late) { stale = true; return; }                                // shows from the next round
+    customBest = playing ? view.score : 0;                                        // bests from other settings don't compare
+    if (playing) { custom = true; view.best = customBest; startBest = 0; }
+    else if (view.state === 'ready') setUp();
   }
 
   // ---------- input ----------
@@ -137,7 +156,11 @@ function createGame(env) {
       view.score += value; view.time += TIME_BONUS;
       tickAt = Math.min(TICK_FROM, Math.ceil(view.time) - 1);   // bonus time can lift us out of the countdown
       say('+' + value + '   +' + TIME_BONUS + 's');
-      if (view.score > view.best) { view.best = view.score; saveBest(); }
+      if (view.score > view.best) {
+        view.best = view.score;
+        if (custom) customBest = view.best; else { savedBest = view.best; saveBest(); }
+      }
+      if (goal && view.score >= goal) { reached = PA.CraneSettings.clock(elapsed); finish(); }
     }
   }
   function update(dt) {
@@ -145,9 +168,9 @@ function createGame(env) {
     view.t += dt; view.dt = dt;
     view.shake = Math.max(0, view.shake - SHAKE_DECAY * dt);
     // the clock runs out before this frame's events, so a late delivery never scores
-    if (view.state === 'play') {
-      view.time -= dt;
-      if (view.time <= 1e-9) timeUp();
+    if (view.state === 'play' && !env.paused) {
+      view.time -= dt; elapsed += dt;
+      if (view.time <= 1e-9) { view.time = 0; finish(); }
     }
     sim.step(dt, input);
     for (const t of sim.toys) kindOf.set(t.id, t.kind);
@@ -176,7 +199,7 @@ function createGame(env) {
   }
 
   restart();
-  return { get sim() { return sim; }, input, view, restart, update, keydown, keyup, press, release, stick, toggle, blur };
+  return { get sim() { return sim; }, input, view, restart, applySettings, update, keydown, keyup, press, release, stick, toggle, blur };
 }
 
 // ---------- page wiring ----------
@@ -204,8 +227,9 @@ function boot() {
   try { storage = window.localStorage; } catch (e) {}
   const seed = q.has('seed') ? Number(q.get('seed')) || 0 : null;
   const audio = PA.Audio;
+  const settings = PA.CraneSettings.create(storage);
   const env = {
-    makeSim: s => PA.CraneSim.create({ seed: s }), seed, kinds: PA.CraneSim.KINDS, audio, storage,
+    makeSim: s => PA.CraneSim.create(settings.simOptions(s)), settings, paused: false, seed, kinds: PA.CraneSim.KINDS, audio, storage,
     mute: q.has('mute'), touch: coarse, quit: () => { location.href = MENU_URL; }
   };
   const game = createGame(env);
@@ -215,12 +239,39 @@ function boot() {
   const renderer = PA.CraneRender.create(cv);
   const unlock = () => { if (audio) audio.unlock(); };
 
-  window.addEventListener('keydown', e => { unlock(); if (game.keydown(e)) e.preventDefault(); });
+  // ---------- settings ----------
+  const root = document.documentElement, openBtn = $('settings');
+  let sheet = null, lateTimer = 0;
+  function openSettings(on) {
+    if (on && !sheet) sheet = PA.CraneSettings.panel($('panel'), settings, () => openSettings(false));
+    root.classList.toggle('panel', on); openBtn.classList.toggle('on', on);
+    env.paused = on && env.touch;                // the panel covers the stick there, so the clock waits
+    game.blur(); renderer.resize();
+  }
+  const count = () => { openBtn.textContent = settings.count ? 'Settings (' + settings.count + ')' : 'Settings'; };
+  settings.onChange(late => {
+    count(); if (sheet) sheet.refresh();
+    if (!late) { game.applySettings(false); return; }
+    clearTimeout(lateTimer); lateTimer = setTimeout(() => game.applySettings(true), 150);   // building a pile is too slow for every step of a drag
+  });
+  openBtn.addEventListener('click', () => openSettings(!root.classList.contains('panel')));
+  count();
+  // a clicked button must not keep the focus, or Space would press it again instead of working the claw
+  document.addEventListener('click', e => { const b = e.target.closest('button'); if (b && e.detail > 0) b.blur(); });
+  // true when the key belongs to the panel, not to the crane
+  function panelKey(e) {
+    const a = document.activeElement, open = root.classList.contains('panel');
+    if (open && e.code === 'Escape') { e.preventDefault(); if (a) a.blur(); openSettings(false); return true; }
+    if (a && a.type === 'range') { if (sheet.dragging) { e.preventDefault(); return false; } return true; }
+    return !!a && (a.tagName === 'BUTTON' || a.tagName === 'A') && (e.code === 'Space' || e.code === 'Enter');
+  }
+
+  window.addEventListener('keydown', e => { unlock(); if (panelKey(e)) return; if (game.keydown(e)) e.preventDefault(); });
   window.addEventListener('keyup', e => game.keyup(e));
   for (const n of ['pointerdown', 'pointerup', 'click']) window.addEventListener(n, unlock);   // iOS only allows sound once a touch ends
   window.addEventListener('blur', () => game.blur());
   cv.addEventListener('pointerdown', e => { 
-    if (e.pointerType === 'touch' && !env.touch) { useTouch(); renderer.resize(); return; }   // this tap only brings up the buttons
+    if (e.pointerType === 'touch' && !env.touch) { useTouch(); env.paused = root.classList.contains('panel'); renderer.resize(); return; }   // this tap only brings up the buttons
     if (e.button === 0) game.toggle();           // click or tap the game itself, with any finger: a thumb is usually on the stick
   });
   for (const el of [cv, $('padL'), $('padR')]) el.addEventListener('contextmenu', e => e.preventDefault());   // long press must not open a menu
@@ -237,7 +288,7 @@ function boot() {
   window.addEventListener('resize', () => renderer.resize());
   renderer.resize();
 
-  window.__crane = { get sim() { return game.sim; }, input: game.input, view: game.view, restart: game.restart };
+  window.__crane = { get sim() { return game.sim; }, input: game.input, view: game.view, restart: game.restart, settings };
 
   let off = false;
   function greyOut() {                                                       // time up: show that the controls are dead

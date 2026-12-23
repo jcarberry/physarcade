@@ -37,6 +37,30 @@
   #t-grab.on #t-art .fill { display:inline; }
   #t-grab.on #t-label { color:#000; }
   #t-new { display:none; } .touch #t-new { display:inline; }
+  /* Settings: beside the game, under it in a narrow window, in place of the stick on touch screens. */
+  #panel { display:none; overflow-y:auto; touch-action:pan-y; font-size:12px; padding:6px 12px; border-left:1px solid var(--line); }
+  .panel #panel { display:block; grid-area:panel; }
+  .panel #stage { grid-area:stage; } .panel #help { grid-area:help; }
+  .panel #app { display:grid; grid-template:"stage panel" minmax(0,1fr) "help help" auto / minmax(0,1fr) 300px; }
+  .panel .pad { display:none; }
+  #panel .h { color:var(--dim); font-size:11px; }
+  #panel .bar { display:flex; flex-wrap:wrap; align-items:center; gap:0 10px; }
+  .grp > .h { border-bottom:1px solid var(--line); margin-top:4px; }
+  .sl { display:grid; grid-template-columns:82px minmax(0,1fr) 36px; align-items:center; gap:6px; height:23px; white-space:nowrap; }
+  .sl output { text-align:right; color:var(--dim); } .sl.set output { color:var(--fg); }
+  input[type=range] { -webkit-appearance:none; appearance:none; width:100%; height:19px; margin:0; cursor:pointer; touch-action:pan-y;
+    background:linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat, linear-gradient(var(--dim),var(--dim)) var(--mid,50%)/1px 11px no-repeat, #000; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:9px; height:16px; background:var(--fg); border:0; }
+  input[type=range]::-moz-range-thumb { width:9px; height:16px; background:var(--fg); border:0; }
+  button.on { background:var(--fg); color:#000; } button:disabled { color:var(--line); cursor:default; }
+  .touch #panel { border-left:0; border-top:1px solid var(--line); font-size:14px; }
+  .touch .sl { height:38px; grid-template-columns:96px minmax(0,1fr) 42px; } .touch input[type=range] { height:36px; }
+  .touch input[type=range]::-webkit-slider-thumb { width:14px; height:24px; }
+  .touch #panel button { padding:8px 4px; }
+  @media (max-width:699px) and (orientation:portrait) {
+    .panel #app, .touch.panel #app { grid-template:"stage" minmax(0,1fr) "panel" 46vh "help" auto / minmax(0,1fr); }
+    #panel { border-left:0; border-top:1px solid var(--line); }
+  }
   /* time up: everything that no longer does anything goes grey */
   #t-grab:disabled { color:var(--line); cursor:default; }
   .over .keys.act, .over #help .keys.act b { color:var(--line); }
@@ -46,6 +70,10 @@
     #stick { height:78%; }
     #padR { align-items:flex-end; padding-bottom:12%; }
   }
+  @media (min-width:700px), (orientation:landscape) {
+    .touch.panel #app { grid-template:"stage panel" minmax(0,1fr) "help help" auto / minmax(0,1fr) minmax(280px, 42%); }
+    .touch #panel { border-top:0; border-left:1px solid var(--line); }
+  }
 </style>
 </head>
 <body>
@@ -53,9 +81,11 @@
   <div id="stage"><canvas id="cv"></canvas></div>
   <div id="padL" class="pad"><div id="stick" aria-label="Trolley and wire"></div></div>
   <div id="padR" class="pad"><button id="t-grab"><svg id="t-art" aria-hidden="true"></svg><span id="t-label">Grab</span></button></div>
+  <div id="panel"></div>
   <div id="help">
     <span class="keys act"><b>A D</b> trolley</span><span class="keys act"><b>W S</b> wire</span><span class="keys act"><b>Space</b> / <b>click</b> claw</span><span class="keys"><b>R</b> new round</span><span class="keys"><b>M</b> mute</span>
     <button id="t-new">New round</button>
+    <button id="settings">Settings</button>
     <span><a class="btn" href="../index.html">Menu</a><span class="keys"> Esc</span></span>
   </div>
 </div>
@@ -64,6 +94,7 @@
 <script src="render.js"></script>
 <script src="../shared/audio.js"></script>
 <script src="../shared/stick.js"></script>
+<script src="settings.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
