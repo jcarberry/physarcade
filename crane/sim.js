@@ -84,12 +84,16 @@ function create(opts) {
   opts = opts || {};
   const P = Object.assign({}, TUNE, opts.tune), rand = rng(opts.seed === undefined ? 1 : opts.seed);
   const shape = cleanShape(opts.shape), bagP = Object.assign({ skin: SKIN }, P);
+  const bags = [], seen = {}, wake = () => { for (const b of bags) b.rest = 0; };      // bags[i] belongs to sim.toys[i]
   // sim.tune may be changed at any time. The hold of a resting bag follows gravity and friction, or toys would hang on light worlds.
-  const refresh = () => { Object.assign(bagP, P); const g = P.gravity / 500; bagP.calm = P.calm * g; bagP.yield = P.yield * g * Math.min(1, P.muBag / 0.7); };
+  const refresh = () => {
+    for (const k in P) if (P[k] !== seen[k]) { seen[k] = P[k]; wake(); }
+    Object.assign(bagP, P); const g = P.gravity / 500; bagP.calm = P.calm * g; bagP.yield = P.yield * g * Math.min(1, P.muBag / 0.7);
+  };
   const rollCount = kind => {                                          // average as asked for, with a little variety from bag to bag
     const m = shape.beans * KINDS[kind].lumps.length / 4; return Math.floor((m < 1 ? m : m + (rand() - 0.5)) + rand());
   };
-  let ticks = 0, nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false;
+  let ticks = 0, nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false, count = 0, edge = 6;
   let events = [];
   const emit = (type, x, y, power, toy) => { if (!muted) events.push({ type, x, y, power: clamp(power, 0, 1), toy }); };
 
@@ -104,7 +108,6 @@ function create(opts) {
     claw: { x: 0, y: 0, vx: 0, vy: 0, angle: 0, open: 1, squeeze: 0, prongs: [pts(CLAW.jaw.length), pts(CLAW.jaw.length)] },
     stats: { rescues: 0, stepped: 0 },
   };
-  const bags = [];                                                     // bags[i] belongs to sim.toys[i]
 
   function pickKind() {
     if (!deck.length) { deck = DECK.slice(); for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)), t = deck[i]; deck[i] = deck[j]; deck[j] = t; } }
@@ -113,17 +116,17 @@ function create(opts) {
   function place(kind, x, y, angle, count) {
     const K = recipe(kind, shape, count);
     const b = new Bag({ x, y, angle, r: K.r, n: sides(K.r), lumps: K.lumps, skinMass: K.shell * P.skinShare / (1 - P.skinShare), gap: GAP, pack: !!shape });
-    b.weight = K.shell / KINDS[kind].lumps.reduce((s, l) => s + l.m, 0); b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0; b.lie = 0; b.gain = 0;
+    b.weight = K.shell / KINDS[kind].lumps.reduce((s, l) => s + l.m, 0); b.lift = 0; b.support = 0; b.floor = 0; b.quiet = 0; b.lost = 0; b.rvx = b.rvy = 0; b.touch = 0; b.lie = 0; b.gain = 0; b.rest = 0; b.nap = false; b.group = null;
     const toy = {
       id: nextId++, kind, color: K.color, skin: pts(b.n), restSkin: Array.from({ length: b.n }, (_, i) => ({ x: b.rx[i], y: b.ry[i] })),
       lumps: K.lumps.map(l => ({ x: 0, y: 0, r: l.r, m: l.m })), x, y, angle, mass: b.mass, held: false, squash: 0,
     };
-    bags.push(b); sim.toys.push(toy); syncToy(b, toy);
+    wake(); bags.push(b); sim.toys.push(toy); syncToy(b, toy);
     return toy;
   }
   sim.spawnToy = kind => {
     if (!KINDS[kind]) kind = pickKind();
-    const count = shape && rollCount(kind), r = recipe(kind, shape, count).r, a = B.chuteRight + r + 6, z = B.right - r - 3;
+    const count = shape && rollCount(kind), r = recipe(kind, shape, count).r, a = B.chuteRight + r + edge, z = B.right - r - 3;
     let bx = a, by = -r - 6, best = -1e9;                              // the clearest of a few random spots, away from the claw
     for (let i = 0; i < 10; i++) {
       const x = a + rand() * (z - a); let room = Math.min(60, Math.abs(x - grip.hx) - 30);
@@ -173,11 +176,34 @@ function create(opts) {
       if (x[i] < B.left + 1) pushStatic(rope, i, 1, 0, B.left + 1 - x[i], 0.1);
       if (x[i] > B.right - 1) pushStatic(rope, i, -1, 0, x[i] - B.right + 1, 0.1);
       // slack lies over the hub and the toys rather than through them
-      const dx = x[i] - grip.hx, dy = y[i] - grip.hy, d = Math.hypot(dx, dy), R = CLAW.hubR + 0.5;
-      if (d < R && d > 1e-6) pushStatic(rope, i, dx / d, dy / d, R - d, 0.2);
-      for (let j = 0; j < bags.length; j++) pushLoop(rope, i, bags[j], 1.5, 0.3);
+      const dx = x[i] - grip.hx, dy = y[i] - grip.hy, R = CLAW.hubR + 0.5;
+      if (dx < R && dx > -R && dy < R && dy > -R) { const d = Math.hypot(dx, dy); if (d < R && d > 1e-6) pushStatic(rope, i, dx / d, dy / d, R - d, 0.2); }
+      for (let j = 0; j < bags.length; j++) if (y[i] > bags[j].y0 - 1.5) pushLoop(rope, i, bags[j], 1.5, 0.3);
     }
     if (grip.hy > B.chuteTop - 6) rope.clearCircle(B.chuteRight, B.chuteTop + DIV, DIV + 1, 0.2);
+  }
+
+  // Skip work whose outcome is known. If every bag of a touching group came through the last tick exactly where it started, with no
+  // stranger, jaw or wire near, this tick would repeat that one, so the group naps. This saves time and never changes a result:
+  // whatever comes within reach (more than anything moves in two ticks) wakes the whole group first.
+  function naps() {
+    const n = bags.length, T = rope.top, { x, y } = rope, gap = 8; let x0 = 1e9, x1 = -1e9, y1 = -1e9;
+    if (n !== count) { count = n; wake(); }
+    for (let i = 0; i <= T; i++) { if (x[i] < x0) x0 = x[i]; if (x[i] > x1) x1 = x[i]; if (y[i] > y1) y1 = y[i]; }
+    for (let i = 0; i < n; i++) {
+      const b = bags[i], near = b.y0 < grip.hy + 48 + gap && b.y1 > grip.hy - 12 - gap && b.x0 < grip.hx + 46 + gap && b.x1 > grip.hx - 46 - gap;
+      const wired = b.y0 < y1 + gap && b.x0 < x1 + gap && b.x1 > x0 - gap;
+      b.group = null; b.nap = b.still && b.lying && b.touch <= 0 && !near && !wired;
+    }
+    for (let i = 0; i < n; i++) if (!bags[i].group) {
+      const g = [bags[i]]; g[0].group = g; let ok = true;
+      for (let q = 0; q < g.length; q++) {
+        const a = g[q]; ok = ok && a.nap;
+        for (const b of bags) if (!b.group && a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap) { b.group = g; g.push(b); }
+      }
+      let calm = ok; for (const b of g) { b.rest = ok ? b.rest + 1 : 0; calm = calm && b.rest > 1; }
+      for (const b of g) b.nap = calm;
+    }
   }
 
   function substep(input, s) {
@@ -210,7 +236,7 @@ function create(opts) {
     const n = bags.length;
     for (let i = 0; i < n; i++) {
       const b = bags[i];                                               // a bag at rest is fully checked once per tick, and in between
-      b.doze = s > 0 && b.still && b.lying && b.touch <= 0;            // only answers to things that bump into it
+      b.doze = (s > 0 || b.nap) && b.still && b.lying && b.touch <= 0; // only answers to things that bump into it
       if (!b.doze) { b.integrate(H, P.gravity); b.solve(H, bagP); b.box(); }
     }
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (!(bags[i].doze && bags[j].doze) && bagVsBag(bags[i], bags[j], bagP)) bags[i].by = bags[j].by = true;
@@ -230,7 +256,7 @@ function create(opts) {
     rope.stiffen(P.wireStiff);
     rope.solve(grip, H);
     rope.finish(H, VMAX); grip.finish(H);
-    for (let i = 0; i < n; i++) bags[i].finish(H, bagP, VMAX);
+    for (let i = 0; i < n; i++) { bags[i].finish(H, bagP, VMAX); if (!bags[i].still) bags[i].rest = 0; }
     pull += (Math.max(0, rope.pull) / (CLAW.mass * P.gravity) - pull) * H * 20;
   }
 
@@ -242,11 +268,11 @@ function create(opts) {
   function tick(input) {
     ticks++;
     if (!!input.closed !== wasClosed) { wasClosed = !!input.closed; emit('motor', grip.hx, grip.hy, 0.6); }
-    for (let s = 0; s < SUB; s++) substep(input, s);
+    naps(); for (let s = 0; s < SUB; s++) substep(input, s);
     clinkQuiet -= TICK;
     for (let i = bags.length - 1; i >= 0; i--) {
       const b = bags[i], toy = sim.toys[i];
-      b.load = Math.max(1, b.weight * P.gravity / 500 / LOAD); b.rescue(); if ((ticks + i * 7) % 30 === 0) b.untangle(3);
+      b.load = Math.max(1, b.weight * P.gravity / 500 / LOAD); if (b.nap && b.still) b.by = true; else b.rescue(); if ((ticks + i * 7) % 30 === 0) b.untangle(3);
       b.lie = b.by && b.touch <= 0 ? b.lie + TICK : 0; b.by = false; b.lying = b.lie > 0.4; b.floor -= TICK; b.touch -= TICK; b.quiet -= TICK;
       b.support += (b.lift / (H * H) / SUB / (b.mass * P.gravity) - b.support) * TICK * 14; b.lift = 0;
       // thud: velocity jumped away from its recent average by more than falling explains
@@ -301,7 +327,11 @@ function create(opts) {
   muted = true; refresh();
   const n = opts.toys === undefined ? 8 : opts.toys;
   const first = Array.from({ length: n }, pickKind).sort((a, b) => KINDS[b].r - KINDS[a].r);      // big ones at the bottom
-  for (let i = 0; i < n; i++) { sim.spawnToy(first[i]); for (let k = 0; k < 60; k++) tick(NONE); }
+  for (let i = 0; i < n; i++) {
+    edge = n <= 12 || i < 6 ? 6 : 120;                              // heap the upper layers away from the divider, or they roll into the chute
+    sim.spawnToy(first[i]); for (let k = 0; k < 60; k++) tick(NONE);
+  }
+  edge = 6;
   if (n && opts.settle !== false) for (let k = 0; k < 480; k++) tick(NONE);
   muted = false; acc = 0; sync();
   return sim;

@@ -63,7 +63,7 @@ function insideDist(loop, x, y) {              // distance to the loop, positive
   return ins ? Math.sqrt(best) : -Math.sqrt(best);
 }
 
-function loopLen(p) { let s = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) s += Math.hypot(p[i].x - p[j].x, p[i].y - p[j].y); return s; }
+function loopLen(p) { let s = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const x = p[i].x - p[j].x, y = p[i].y - p[j].y; s += Math.sqrt(x * x + y * y); } return s; }
 
 // Once per toy: the rest positions of the feature points, their weights, and the constant half of the affine fit.
 function makeFace(rest) {
@@ -89,7 +89,7 @@ function makeFace(rest) {
   const d = xx * yy - xy * xy || 1e-9;
   return { n, rest, u, len: loopLen(rest), odd: u < TINY, fine: false, pen: Math.max(1, u / BIG), mx, my, pts, w, ixx: yy / d, ixy: -xy / d, iyy: xx / d, eyeArea: Math.PI * rx * ry * 0.9,
     out: new Float64Array(NF * 2), loc: new Float64Array(NF * 2), aff: new Float64Array(NF * 2), m: new Float64Array(6),
-    blend: 0, shrink: 1, held: 0, seen: 0, up: false, joy: 0 };
+    last: new Float64Array(n * 2).fill(NaN), settled: false, blend: 0, shrink: 1, held: 0, seen: 0, up: false, joy: 0 };
 }
 
 // Best-fit affine map rest -> skin, as [a, b, c, d, tx, ty] about the rest centre. Clamped so it can neither flip nor collapse.
@@ -133,26 +133,30 @@ function faceOk(f, o) {
   }
   return true;
 }
-// Every feature point at least `margin` inside the skin? Same sums as insideDist, over a flat copy of the skin: this is the hot loop.
+// Every feature point at least `margin` inside the skin? Same answer as insideDist, over a flat copy of the skin: this is the hot loop.
 let edge = new Float64Array(5 * 64);           // per skin edge: start x, y, direction x, y, squared length
+let flat = new Float64Array(2 * 64);           // the skin's points as x, y, ...
 function flatten(skin) {
-  const n = skin.length; if (edge.length < n * 5) edge = new Float64Array(n * 5);
+  const n = skin.length; if (edge.length < n * 5) { edge = new Float64Array(n * 5); flat = new Float64Array(n * 2); }
   for (let i = 0, j = n - 1, e = 0; i < n; j = i++, e += 5) {
     const a = skin[j], b = skin[i], ex = b.x - a.x, ey = b.y - a.y;
+    flat[i * 2] = b.x; flat[i * 2 + 1] = b.y;
     edge[e] = a.x; edge[e + 1] = a.y; edge[e + 2] = ex; edge[e + 3] = ey; edge[e + 4] = ex * ex + ey * ey || 1e-9;
   }
 }
 function faceInside(o, skin, margin) {         // needs flatten(skin) first
+  const near = margin * margin * 1.001;
   for (let i = 0, end = skin.length * 5; i < NF; i++) {
-    const x = o[i * 2], y = o[i * 2 + 1]; let best = Infinity, ins = false;
+    const x = o[i * 2], y = o[i * 2 + 1]; let ins = false;
     for (let e = 0; e < end; e += 5) {
-      const ex = edge[e + 2], ey = edge[e + 3], wx = x - edge[e], wy = y - edge[e + 1];
-      let t = (wx * ex + wy * ey) / edge[e + 4]; t = t > 0 ? t < 1 ? t : 1 : 0;
-      const dx = wx - ex * t, dy = wy - ey * t, d = dx * dx + dy * dy;
-      if (d < best) best = d;
+      const ex = edge[e + 2], ey = edge[e + 3], l2 = edge[e + 4], wx = x - edge[e], wy = y - edge[e + 1], cross = wx * ey - wy * ex;
       if ((wy < 0) !== (wy < ey) && wx < ex * wy / ey) ins = !ins;
+      if (cross * cross > near * l2) continue;                                 // not even near the endless line through this edge
+      let t = (wx * ex + wy * ey) / l2; t = t > 0 ? t < 1 ? t : 1 : 0;
+      const dx = wx - ex * t, dy = wy - ey * t;
+      if (Math.sqrt(dx * dx + dy * dy) < margin) return false;
     }
-    if (!ins || Math.sqrt(best) < margin) return false;
+    if (!ins) return false;
   }
   return true;
 }
@@ -181,6 +185,17 @@ function legible(o, minSag, minTall) {
 // Feature points on the deformed skin -> f.out. Local (mean value) map where it behaves, sliding to the affine fit where it does
 // not, then shrinking about the bag's middle as a last resort. Fallbacks set in at once and ease out, so the face never flickers.
 function mapFace(f, skin, dt) {
+  if (!moved(f, skin) && f.settled) return f.out;                              // a bag at rest: same skin, same face
+  const o = fitFace(f, skin, dt);
+  f.settled = !f.fine && f.blend === 0 && f.shrink === 1;                      // nothing left to ease out
+  return o;
+}
+function moved(f, skin) {                      // since the last call
+  const p = f.last; let any = false;
+  for (let i = 0; i < f.n; i++) { const q = skin[i]; if (p[i * 2] !== q.x || p[i * 2 + 1] !== q.y) { p[i * 2] = q.x; p[i * 2 + 1] = q.y; any = true; } }
+  return any;
+}
+function fitFace(f, skin, dt) {
   const o = placeFace(f, skin, dt);
   if (!f.odd) return o;
   if (!f.fine && f.shrink < 0.8) f.fine = true;                                // no room for bold strokes: start again with fine ones
@@ -192,9 +207,10 @@ function mapFace(f, skin, dt) {
 function placeFace(f, skin, dt) {
   const margin = f.fine ? FINE_MARGIN : FACE_MARGIN;
   const n = f.n, { loc, aff, out, pts, w } = f, m = fitAffine(f, skin);
+  flatten(skin);
   for (let i = 0; i < NF; i++) {
     let x = 0, y = 0;
-    for (let j = 0, o = i * n; j < n; j++) { const k = w[o + j]; x += k * skin[j].x; y += k * skin[j].y; }
+    for (let j = 0, o = i * n; j < n; j++) { const k = w[o + j]; x += k * flat[j * 2]; y += k * flat[j * 2 + 1]; }
     loc[i * 2] = x; loc[i * 2 + 1] = y;
     const px = pts[i * 2] - f.mx, py = pts[i * 2 + 1] - f.my;
     aff[i * 2] = m[0] * px + m[1] * py + m[4]; aff[i * 2 + 1] = m[2] * px + m[3] * py + m[5];
@@ -207,7 +223,6 @@ function placeFace(f, skin, dt) {
     if (b >= 1 || faceOk(f, out)) break;
   }
   if (f.fine) legible(out, FINE_SAG, FINE_TALL); else legible(out, MIN_SAG, f.u < TINY ? Math.min(MIN_TALL, f.u) : MIN_TALL);
-  flatten(skin);
   if (s < 1 || !faceInside(out, skin, margin)) {
     let cx = mid(out, 0, NF, 0), cy = mid(out, 0, NF, 1), best = insideDist(skin, cx, cy);
     for (let i = 0; i < n; i += 2) {                                           // roomiest of a few spots across the bag
@@ -253,6 +268,7 @@ function pack(css, k) {
 function Raster(px) {
   const mask = new Uint16Array(W * H);         // which toy owns each pixel, for clipping lumps and tracing outlines
   const CROSS = 32, xs = new Float64Array(H * CROSS), dir = new Int8Array(H * CROSS), hits = new Uint8Array(H);   // edge crossings per pixel row
+  const from = new Int16Array(H), to = new Int16Array(H); let first = 0, last = -1;   // the last toy's pixels per row, where they are one unbroken span
   const R = {
     px, mask,
     clear() { px.fill(0xff000000); mask.fill(0); },
@@ -278,13 +294,20 @@ function Raster(px) {
       }
       for (let y = lo; y <= hi; y++) {
         const r = y * CROSS, k = r + hits[y]; hits[y] = 0;
+        let start = -1, stop = -1, split = false;
         for (let i = r, wn = 0; i < k - 1; i++) {
           wn += dir[i];
           if (!wn) continue;
           const a = y * W + Math.max(0, Math.ceil(xs[i] - 0.5)), b = y * W + Math.min(W, Math.ceil(xs[i + 1] - 0.5));
-          if (b > a) { px.fill(c, a, b); if (id) mask.fill(id, a, b); }
+          if (b <= a) continue;
+          for (let q = a; q < b; q++) px[q] = c;                               // spans are short: a loop beats fill()
+          if (id) for (let q = a; q < b; q++) mask[q] = id;
+          if (start < 0) start = a; else if (a > stop) split = true;
+          stop = b;
         }
+        if (id) { from[y] = split || start < 0 ? 0 : start - y * W; to[y] = split || start < 0 ? 0 : stop - y * W; }
       }
+      if (id) { first = lo; last = hi; }
     },
     // Round-ended stroke from a to b with half-widths ra, rb. A half-width of 0.71+ never leaves gaps. only = paint inside that toy (-1: any toy).
     line(ax, ay, bx, by, ra, rb, c, only) {
@@ -292,10 +315,11 @@ function Raster(px) {
       const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - r)), x1 = Math.min(W - 1, Math.floor(Math.max(ax, bx) + r));
       const y0 = Math.max(0, Math.floor(Math.min(ay, by) - r)), y1 = Math.min(H - 1, Math.floor(Math.max(ay, by) + r));
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        if (only && (only < 0 ? !mask[y * W + x] : mask[y * W + x] !== only)) continue;
-        const wx = x + 0.5 - ax, wy = y + 0.5 - ay, t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / l2));
+        const i = y * W + x;
+        if (px[i] === c || only && (only < 0 ? !mask[i] : mask[i] !== only)) continue;
+        const wx = x + 0.5 - ax, wy = y + 0.5 - ay, along = wx * ex + wy * ey, t = along <= 0 ? 0 : along >= l2 ? 1 : along / l2;
         const dx = wx - ex * t, dy = wy - ey * t, h = ra + (rb - ra) * t;
-        if (dx * dx + dy * dy <= h * h) px[y * W + x] = c;
+        if (dx * dx + dy * dy <= h * h) px[i] = c;
       }
     },
     disc(x, y, r, c, only) {
@@ -318,11 +342,17 @@ function Raster(px) {
       }
     },
     // Trace toy id from its own pixels: a 1 px inner outline, plus a 1 px black gap outside so touching bags stay apart.
+    // Call it right after poly() filled that toy: pixels surrounded by the toy are skipped a whole run at a time.
     outline(id, edge, x0, y0, x1, y1) {
       x0 = Math.max(1, x0 | 0); y0 = Math.max(1, y0 | 0); x1 = Math.min(W - 2, x1 | 0); y1 = Math.min(H - 2, y1 | 0);
-      for (let y = y0; y <= y1; y++) for (let x = x0, i = y * W + x0; x <= x1; x++, i++) {
-        const near = (mask[i - 1] === id) + (mask[i + 1] === id) + (mask[i - W] === id) + (mask[i + W] === id);
-        if (mask[i] === id) { if (near < 4) px[i] = edge; } else if (near) px[i] = 0xff000000;
+      for (let y = y0; y <= y1; y++) {
+        let skip = -1, end = -1;                                               // the run whose four neighbours are all this toy
+        if (y > first && y < last) { skip = Math.max(x0, from[y] + 1, from[y - 1], from[y + 1]); end = Math.min(to[y] - 1, to[y - 1], to[y + 1]); }
+        for (let x = x0; x <= x1; x++) {
+          if (x === skip && end > x) { x = end; if (x > x1) break; }
+          const i = y * W + x, near = (mask[i - 1] === id) + (mask[i + 1] === id) + (mask[i - W] === id) + (mask[i + W] === id);
+          if (mask[i] === id) { if (near < 4) px[i] = edge; } else if (near) px[i] = 0xff000000;
+        }
       }
     }
   };
@@ -339,9 +369,7 @@ function Scene(px) {
     const n = p.length, segs = closed ? n : n - 1; let k = 0;
     for (let i = 0; i < segs && k < 1000; i++) {
       const a = p[closed ? (i + n - 1) % n : Math.max(0, i - 1)], b = p[i], c = p[(i + 1) % n], d = p[closed ? (i + 2) % n : Math.min(n - 1, i + 2)];
-      for (let s = 0; s < SMOOTH; s++) {
-        const t = s / SMOOTH, t2 = t * t, t3 = t2 * t;
-        const wa = -t3 / 2 + t2 - t / 2, wb = 1.5 * t3 - 2.5 * t2 + 1, wc = -1.5 * t3 + 2 * t2 + t / 2, wd = (t3 - t2) / 2;
+      for (const [wa, wb, wc, wd] of CURVE) {
         loop[k * 2] = a.x * wa + b.x * wb + c.x * wc + d.x * wd;
         loop[k * 2 + 1] = a.y * wa + b.y * wb + c.y * wc + d.y * wd; k++;
       }
@@ -488,6 +516,10 @@ function Scene(px) {
     }
   };
 }
+const CURVE = Array.from({ length: SMOOTH }, (_, s) => {   // Catmull-Rom weights of the four points around each step
+  const t = s / SMOOTH, t2 = t * t, t3 = t2 * t;
+  return [-t3 / 2 + t2 - t / 2, 1.5 * t3 - 2.5 * t2 + 1, -1.5 * t3 + 2 * t2 + t / 2, (t3 - t2) / 2];
+});
 const HUB_OUT = [-4, -7, 4, -7, 8, -2, 8, 5, -8, 5, -8, -2], HUB = [-3, -6, 3, -6, 7, -2, 7, 4, -7, 4, -7, -2], HUB_IN = [-3, -3, 3, -3, 4, -1, 4, 3, -4, 3, -4, -1];
 
 // ---------- canvas, scaling, text ----------
@@ -496,7 +528,7 @@ function create(canvas, opts) {
   const ctx = canvas.getContext('2d');
   const gfx = document.createElement('canvas'); gfx.width = W; gfx.height = H;
   const g = gfx.getContext('2d'), im = g.createImageData(W, H), scene = Scene(new Uint32Array(im.data.buffer));
-  let dpr = 1, k = 1, lastScore = null, zoom = 1; const floats = [];
+  let dpr = 1, k = 1, lastScore = null, zoom = 1, fontSize = 0; const floats = [], widths = new Map();   // text width by font size and text
 
   // Whole device pixels per logical pixel when that nearly fills the room, else fractional (still unsmoothed). Fits the parent box (or the window if the parent has no height).
   function resize() {
@@ -512,19 +544,25 @@ function create(canvas, opts) {
     canvas.width = Math.max(1, Math.floor(W * k + 1e-6)); canvas.height = Math.max(1, Math.floor(H * k + 1e-6));
     k = canvas.width / W;
     zoom = Math.min(1.35, Math.max(1, HUD_MIN * dpr / (9 * k)));
+    fontSize = 0; widths.clear();                                              // a resized canvas forgets its font
     canvas.style.width = canvas.width / dpr + 'px'; canvas.style.height = canvas.height / dpr + 'px';
     canvas.style.margin = 'auto';                                              // whole-pixel scaling leaves spare room: centre it
     canvas.style.imageRendering = 'pixelated';
   }
 
+  function setFont(size) { if (size !== fontSize) { fontSize = size; ctx.font = size * zoom + 'px ' + FONT; } }
+  function width(s, size) {
+    const key = size + ' ' + s; let w = widths.get(key);
+    if (w === undefined) { if (widths.size > 500) widths.clear(); setFont(size); widths.set(key, w = ctx.measureText(s).width); }
+    return w;
+  }
   function text(s, x, y, size, col, align) {
-    ctx.font = size * zoom + 'px ' + FONT; ctx.textAlign = align || 'left'; ctx.fillStyle = col; ctx.fillText(s, x, y);
+    setFont(size); ctx.textAlign = align || 'left'; ctx.fillStyle = col; ctx.fillText(s, x, y);
   }
   function hud(sim, v) {
     const b = sim.bounds, y = Math.max(9, Math.min(12, b.railY - 9)), sec = Math.max(0, Math.ceil(v.time || 0));
     const pair = (label, val, x, align, col) => {                              // dim label, bright number
-      ctx.font = 9 * zoom + 'px ' + FONT;
-      const a = ctx.measureText(label + ' ').width, c = ctx.measureText(val).width;
+      const a = width(label + ' ', 9), c = width(val, 9);
       const x0 = align === 'right' ? x - a - c : align === 'center' ? x - (a + c) / 2 : x;
       text(label, x0, y, 9, DIM); text(val, x0 + a, y, 9, col);
     };
@@ -537,8 +575,7 @@ function create(canvas, opts) {
     const lines = msg ? msg.split('\n') : [];
     if (!big && !lines.length) return;
     const h = (big ? 20 : 4) * zoom + lines.length * 12 * zoom, top = b.railY + 24, cx = (b.left + b.right) / 2;
-    ctx.font = 9 * zoom + 'px ' + FONT;
-    let w = 60; for (const s of lines) w = Math.max(w, ctx.measureText(s).width);
+    let w = 60; for (const s of lines) w = Math.max(w, width(s, 9));
     ctx.fillStyle = '#000'; ctx.fillRect(Math.round(cx - w / 2 - 8), top, Math.round(w + 16), h + 6);
     if (big) text(big, cx, top + 16 * zoom, 15, WHITE, 'center');
     lines.forEach((s, i) => text(s, cx, top + ((big ? 31 : 13) + i * 12) * zoom, 9, big ? DIM : WHITE, 'center'));
@@ -553,7 +590,7 @@ function create(canvas, opts) {
     else {
       g.putImageData(im, 0, 0);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (sx || sy) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }   // else the image covers it all
       ctx.imageSmoothingEnabled = k < 1;                                         // shrinking unsmoothed would drop whole columns, wire and all
       ctx.drawImage(gfx, Math.round(sx * k), Math.round(sy * k), canvas.width, canvas.height);
     }

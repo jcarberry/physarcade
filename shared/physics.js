@@ -43,7 +43,8 @@ function pushPair(A, i, B, j, min, mu) {
 const hit = { e: 0, t: 0, d: 0, nx: 0, ny: 0, inside: false };
 function nearestEdge(B, qx, qy, reach) {
   const X = B.x, Y = B.y, n = B.n;
-  let best = 1e18, e = -1, bt = 0, inside = false, ax = X[n - 1], ay = Y[n - 1];
+  const far = reach * reach * (1 + 1e-9);          // starting from `reach` lets most edges be skipped by the cheap test below
+  let best = far, e = -1, bt = 0, inside = false, ax = X[n - 1], ay = Y[n - 1];
   for (let j = 0, i = n - 1; j < n; i = j++) {
     const bx = X[j], by = Y[j], ex = bx - ax, ey = by - ay, gx = qx - ax, gy = qy - ay;
     if ((ay > qy) !== (by > qy) && gx < ex * gy / ey) inside = !inside;
@@ -54,6 +55,7 @@ function nearestEdge(B, qx, qy, reach) {
     if (d2 < best) { best = d2; e = i; bt = t; }
     ax = bx; ay = by;
   }
+  if (e < 0) return inside && far < 1e18 ? nearestEdge(B, qx, qy, 1e9) : false;      // deep inside: find the nearest edge however far
   if (!inside && best > reach * reach) return false;
   const f = e + 1 === n ? 0 : e + 1, d = Math.sqrt(best);
   hit.e = e; hit.t = bt; hit.d = d; hit.inside = inside;
@@ -308,6 +310,10 @@ class Bag {
   // New velocities, then damp everything that is not rigid motion: beans rub, so shape changes die out but falling and swinging do not.
   finish(h, p, vmax) {
     const { x, y, px, py, vx, vy, w, N, n } = this;
+    if (this.still && this.lying && p.yield > 0) {                     // at rest and nothing pushed it: all stays as it is
+      let i = 0; while (i < N && x[i] === px[i] && y[i] === py[i]) i++;
+      if (i === N) return;
+    }
     let M = 0, X = 0, Y = 0, U = 0, V = 0;
     for (let i = 0; i < N; i++) {
       const m = 1 / w[i];
@@ -355,7 +361,7 @@ class Bag {
     if (this.knot >= calls) this.reknit();
   }
   reknit() {
-    const { x, y, vx, vy, n, N, r } = this, R = this.R * 0.8; let c = 1, s = 0; this.knot = 0; this.reknits++;
+    const { x, y, vx, vy, n, N, r } = this, R = this.R * 0.8; let c = 1, s = 0; this.knot = 0; this.reknits++; this.still = false;
     let X = 0, Y = 0; for (let i = 0; i < n; i++) { X += x[i] / n; Y += y[i] / n; }
     if (N > n) { X = Y = 0; for (let i = n; i < N; i++) { X += x[i] / (N - n); Y += y[i] / (N - n); } }
     { let u = 0, v = 0; for (let i = 0; i < n; i++) { u += this.rx[i] * (x[i] - X) + this.ry[i] * (y[i] - Y); v += this.rx[i] * (y[i] - Y) - this.ry[i] * (x[i] - X); } const l = Math.hypot(u, v) || 1; c = u / l; s = v / l; }
@@ -371,10 +377,24 @@ class Bag {
     const was = this.rescues;
     for (let i = this.n; i < this.N; i++) if (!this.contains(this.x[i], this.y[i])) {
       let X = 0, Y = 0; for (let j = 0; j < this.n; j++) { X += this.x[j]; Y += this.y[j]; }
-      this.x[i] = X / this.n; this.y[i] = Y / this.n; this.vx[i] = this.cvx; this.vy[i] = this.cvy; this.rescues++;
+      this.x[i] = X / this.n; this.y[i] = Y / this.n; this.vx[i] = this.cvx; this.vy[i] = this.cvy; this.rescues++; this.still = false;
     }
     this.out = this.rescues > was ? this.out + 1 : 0; if (this.out > 5) { this.out = 0; this.reknit(); }   // the middle is outside too
   }
+}
+
+// Skin points of S against the skin of B. Most of them face away from B, so points short of B's near side, measured along the
+// line of centres (ux,uy), skip the walk round its edges. `near` follows every push, so nothing that touches is ever skipped.
+function pushSkin(S, B, ux, uy, th, mu) {
+  const { x, y, n } = S, X = B.x, Y = B.y; let near = 1e18, touch = 0;
+  for (let j = 0; j < B.n; j++) { const d = X[j] * ux + Y[j] * uy; if (d < near) near = d; }
+  for (let i = 0; i < n; i++) {
+    if (x[i] * ux + y[i] * uy < near - th - 1e-6) continue;
+    const l = pushLoop(S, i, B, th, mu); if (l === 0) continue;
+    const a = hit.e, b = a + 1 === B.n ? 0 : a + 1; touch += l;
+    near = Math.min(near, X[a] * ux + Y[a] * uy, X[b] * ux + Y[b] * uy);
+  }
+  return touch;
 }
 
 function bagVsBag(A, B, p) {
@@ -387,8 +407,9 @@ function bagVsBag(A, B, p) {
     if (X < B.x0 - m || X > B.x1 + m || Y < B.y0 - m || Y > B.y1 + m) continue;
     for (let j = B.n; j < B.N; j++) { const d = A.r[i] + B.r[j] + g, dx = X - B.x[j]; if (dx < d + 4 && dx > -d - 4) touch += pushPair(A, i, B, j, d, mu); }
   }
-  for (let i = 0; i < A.n; i++) touch += pushLoop(A, i, B, th, mu);
-  for (let i = 0; i < B.n; i++) touch += pushLoop(B, i, A, th, mu);
+  const dx = B.x0 + B.x1 - A.x0 - A.x1, dy = B.y0 + B.y1 - A.y0 - A.y1, d = Math.sqrt(dx * dx + dy * dy) || 1;
+  touch += pushSkin(A, B, dx / d, dy / d, th, mu);
+  touch += pushSkin(B, A, -dx / d, -dy / d, th, mu);
   return touch > 0;
 }
 
@@ -400,6 +421,7 @@ class Gripper {
     this.o0 = o; this.x = o.x; this.y = o.y + o.com; this.a = 0; this.o = o.open; this.vx = this.vy = this.va = this.vo = 0;
     this.wm = 1 / o.mass; this.wa = 1 / o.inertia; this.wo = 1 / o.jawInertia; this.com = o.com; this.mass = o.mass;
     this.m = o.jaw.length; this.X = [new Float64Array(this.m), new Float64Array(this.m)]; this.Y = [new Float64Array(this.m), new Float64Array(this.m)];
+    this.box = [new Float64Array(4), new Float64Array(4)];                                   // of each jaw: x0, x1, y0, y1
     this.hx = 0; this.hy = 0; this.ox = this.oy = this.oa = this.oo = 0; this.load = 0; this.stamp = 0;
     this.begin(); this.pose();
   }
@@ -408,11 +430,13 @@ class Gripper {
     const J = this.o0.jaw, c = Math.cos(this.a), s = Math.sin(this.a), hx = this.hx = this.x + s * this.com, hy = this.hy = this.y - c * this.com;
     const co = Math.cos(this.o), so = Math.sin(this.o), jx = J[0][0], jy = J[0][1];
     for (let k = 0; k < 2; k++) {
-      const sg = k ? 1 : -1, X = this.X[k], Y = this.Y[k];
+      const sg = k ? 1 : -1, X = this.X[k], Y = this.Y[k], box = this.box[k]; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
       for (let i = 0; i < this.m; i++) {
         const u = J[i][0] - jx, v = J[i][1] - jy, lx = sg * (jx + u * co + v * so), ly = jy + v * co - u * so;
-        X[i] = hx + lx * c - ly * s; Y[i] = hy + lx * s + ly * c;
+        const x = X[i] = hx + lx * c - ly * s, y = Y[i] = hy + lx * s + ly * c;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       }
+      box[0] = x0; box[1] = x1; box[2] = y0; box[3] = y1;
     }
   }
   wAt(px, py, nx, ny, side) {
@@ -483,7 +507,8 @@ class Gripper {
       let px, py, d2 = 1e18, side = 0, R = reach; const qx = S.x[i], qy = S.y[i];
       if (k < 0) { px = this.hx; py = this.hy; R = rr + this.o0.hubR; d2 = (qx - px) * (qx - px) + (qy - py) * (qy - py); }
       else {
-        const X = this.X[k], Y = this.Y[k]; side = k ? 1 : -1;
+        const X = this.X[k], Y = this.Y[k], b = this.box[k], far = R + 1e-6; side = k ? 1 : -1;
+        if (qx < b[0] - far || qx > b[1] + far || qy < b[2] - far || qy > b[3] + far) continue;
         for (let j = 0; j + 1 < this.m; j++) {
           const ex = X[j + 1] - X[j], ey = Y[j + 1] - Y[j], t = clamp(((qx - X[j]) * ex + (qy - Y[j]) * ey) / (ex * ex + ey * ey), 0, 1);
           const cx = X[j] + ex * t, cy = Y[j] + ey * t, e2 = (qx - cx) * (qx - cx) + (qy - cy) * (qy - cy);
