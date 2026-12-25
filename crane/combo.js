@@ -75,16 +75,16 @@ function looks() {
         p.vx = p.vx * 0.75 + (Math.abs(slope) < 60 ? slope * 1.5 : 0);
       }
     }
-    bits = bits.filter(p => p.age < p.life && p.y < b.floor + 18);
+    bits = bits.filter(p => p.age < p.life && p.y < 244);
   }
   return {
     get count() { return bits.length; },
     clear() { bits = []; rings = []; lit = 0; mult = 1; off.fill(0); vel.fill(0); grow = growV = flash = 0; },
     delivered(toy, m, sim) {                                            // m = the new multiplier
       const b = sim.bounds, x = (b.chuteLeft + b.chuteRight) / 2, c = toy && toy.color ? rgb(toy.color) : WHITE, n = Math.min(60, 12 + 6 * m);
-      for (let i = 0; i < n; i++) bit(x + rnd(-14, 14), b.floor, rnd(-55, 55), rnd(-240, -90) - 12 * m, Math.random() < 0.2 ? WHITE : c, Math.random() < 0.35 ? 3 : 2, rnd(0.8, 1.7));
-      for (let i = 0; i < 8 + 2 * m; i++) bit(x + rnd(-10, 10), b.floor - 4, rnd(-90, 90), rnd(-200, -110), c, 3, 3, Math.floor(rnd(0, COLS)));
-      for (let i = 0; i < Math.min(3, 1 + (m >> 2)); i++) rings.push({ x, y: b.floor - 12, r: 4 - i * 9, v: 190, max: 46 + 7 * m, c });
+      for (let i = 0; i < n; i++) bit(x + rnd(-14, 14), 226, rnd(-55, 55), rnd(-240, -90) - 12 * m, Math.random() < 0.2 ? WHITE : c, Math.random() < 0.35 ? 3 : 2, rnd(0.8, 1.7));
+      for (let i = 0; i < 8 + 2 * m; i++) bit(x + rnd(-10, 10), 222, rnd(-90, 90), rnd(-200, -110), c, 3, 3, Math.floor(rnd(0, COLS)));
+      for (let i = 0; i < Math.min(3, 1 + (m >> 2)); i++) rings.push({ x, y: 214, r: 4 - i * 9, v: 190, max: 46 + 7 * m, c });
       setMult(m);
     },
     collapse() { for (let c = 0; c < lit; c++) snap(c, 0); shatter(mult, 0); lit = 0; mult = 1; },

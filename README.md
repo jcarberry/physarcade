@@ -12,7 +12,7 @@ balls, with smiley faces that stretch as the bags deform.
 - Space or click: close or open the claw
 - R: new round, M: mute, Esc: back to the index
 - Phone: d-pad on the left, Grab on the right, or tap the game to work the claw
-- Settings: round time, max score, and the physics of bags, beans, crane and world. Saved in the browser; rounds with changed
+- Settings (always open above the game on an upright phone): round time, max score, and the physics of bags, beans, crane and world. Saved in the browser; rounds with changed
   settings do not touch your best score
 - Combo: every delivery raises the score multiplier, up to x8. The bar drains faster the higher it is
 - Drop toys down the chute on the left. Each one scores and adds time. Mind the swing.

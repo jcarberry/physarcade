@@ -61,6 +61,10 @@
     .panel #app, .touch.panel #app { grid-template:"stage" minmax(0,1fr) "panel" 46vh "help" auto / minmax(0,1fr); }
     #panel { border-left:0; border-top:1px solid var(--line); }
   }
+  /* Upright touch screens have room to spare: the settings stay open above the game, which keeps its 4:3 shape. */
+  .dock #panel { display:block; grid-area:panel; min-height:0; border:0; border-bottom:1px solid var(--line); }
+  .touch.dock #app { grid-template:"panel panel" minmax(96px,1fr) "stage stage" minmax(0,75vw) "l r" clamp(150px, 27vh, 220px) "help help" auto / minmax(0,1fr) minmax(0,1fr); }
+  .dock #settings, .dock .shut { display:none; }
   /* time up: everything that no longer does anything goes grey */
   #t-grab:disabled { color:var(--line); cursor:default; }
   .over .keys.act, .over #help .keys.act b { color:var(--line); }

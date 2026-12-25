@@ -87,7 +87,7 @@ function create(storage) {
 // Fills box with the panel. Returns { refresh(), dragging }.
 function panel(box, settings, close) {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
-  const bar = el('div', 'bar'), reset = el('button', '', 'Reset all'), shut = el('button', '', 'Close'), slow = el('div', 'h', 'Many beans: may be slow on phones');
+  const bar = el('div', 'bar'), reset = el('button', '', 'Reset all'), shut = el('button', 'shut', 'Close'), slow = el('div', 'h', 'Many beans: may be slow on phones');
   const grid = el('div', 'grid'), groups = {}, rows = {}; let drag = false;
   reset.addEventListener('click', () => settings.reset()); shut.addEventListener('click', close);
   bar.append(reset, shut, el('span', 'h', '* next round')); box.append(bar, slow, grid);
