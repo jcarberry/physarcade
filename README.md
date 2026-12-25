@@ -20,7 +20,7 @@ balls, with smiley faces that stretch as the bags deform.
 ## Squirt
 
 A pump water gun against a dartboard that rides back and forth on a rail. The water is a real particle fluid: the jet arcs, snakes
-when you sweep it, breaks into drops, splashes off the board and shoves it around. Ray traced in four shades of red.
+when you sweep it, breaks into drops, splashes off the board and shoves it around. Ray traced in black and white, with slightly blue water.
 
 - W A S D or arrows: aim. Hold Space or the mouse button: fire
 - R: new round, M: mute, Esc: back to the index

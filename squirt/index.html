@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Squirt - Physics Arcade</title>
 <style>
-  :root { --fg:#ff1a10; --dim:#d01810; --line:#540000; }
+  :root { --fg:#fff; --dim:#8a8a8a; --line:#4a4a4a; }
   * { box-sizing:border-box; border-radius:0; }
   html, body { margin:0; height:100%; overflow:hidden; background:#000; color:var(--fg);
     font:14px/1.5 ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; user-select:none; -webkit-user-select:none; touch-action:none; }
@@ -43,7 +43,7 @@
   #t-fire.on #t-art .fill { display:inline; }
   #t-fire.on #t-label { color:#000; }
   #t-new { display:none; } .touch #t-new { display:inline; }
-  /* time up: everything that no longer does anything goes dark */
+  /* time up: everything that no longer does anything goes grey */
   #t-fire:disabled { color:var(--line); cursor:default; }
   .over .keys.act, .over #help .keys.act b { color:var(--line); }
   @media (orientation:landscape) {

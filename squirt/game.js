@@ -158,7 +158,7 @@ function boot() {
   // a clicked button must not keep the focus, or Space would press it again instead of firing
   document.addEventListener('click', e => { const b = e.target.closest('button'); if (b && e.detail > 0) b.blur(); });
 
-  const dpad = PA.Dpad.create($('dpad'), game.pad, { fg: '#ff1a10', rest: '#a80000', off: '#540000' });
+  const dpad = PA.Dpad.create($('dpad'), game.pad);
   env.releasePad = dpad.release;
   const fire = $('t-fire');
   PA.Dpad.disc($('t-art'));

@@ -1,4 +1,4 @@
-// Squirt renderer: a small ray tracer in a fragment shader, at about Virtual Boy resolution and in its four reds.
+// Squirt renderer: a small ray tracer in a fragment shader, at about Virtual Boy resolution in four greys, with only the water a little blue.
 // The scene (gun, board, rail, wet floor) is traced per pixel, with shadow and mirror rays. The water is too many drops to trace, so
 // they are first blended into one smooth surface here on the cpu (depth + normal per pixel); the shader then treats that surface like
 // any other thing a ray can hit and sends reflected and refracted rays on from it. The wet floor gets a second, mirrored water image.
@@ -14,6 +14,7 @@ const DOWN = 0.62, FOCAL = 0.95, WIDE = 0.5;    // tangent at the bottom edge; f
 const FOLLOW = [0.22, 0.1];                     // how much the head turns with the gun
 const FAR = 10;                                 // depth range of the water image
 const DROP = 0.021, SKIN = 0.14;                // drop radius; drops this close behind the front one melt into it
+const BLUE = 'vec3(.70, .87, 1.)';               // tint of the water, on top of the grey
 const RIPPLE = 1.4;                             // seconds a ring on the floor lives
 
 const VS = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }';
@@ -138,7 +139,7 @@ void main() {
   vec3 v = vec3((px.x - uRes.x * .5) / uF, (px.y - uCy) / uF, 1.);
   float k = 1. / length(v);                                // depth = distance * k
   vec3 rd = uCam * (v * k), ro = uEye, n, q, wn;
-  float m, t = hit(ro, rd, m, n, q), col;
+  float m, t = hit(ro, rd, m, n, q), col, blue = 0.;     // blue: how much of this pixel is water
 
   // the gun: marched in its own frame, only where the ray comes near it
   vec3 go = (ro - uG) * uGun, gd = rd * uGun, gc = go - vec3(0., .0, .16);
@@ -162,6 +163,7 @@ void main() {
     else {                                                 // glass tank: the water level is the pressure
       vec3 w = uGun * (q - TANK);
       float level = mix(-.042, .042, uTank);
+      blue = w.y < level ? 1. : 0.;
       col = (w.y < level ? .62 + .2 * lam : .06) + (abs(w.y - level) < .004 ? .5 : 0.) + .5 * rim + spec;
     }
   } else if (m == 1.) {
@@ -176,16 +178,16 @@ void main() {
     col = shade(p, rd, m, n, q) + dot(g, vec2(.25, .35));
     float mirror = trace(p + vec3(0., .001, 0.), r);
     float wd = water(floor(px + g * 5.) + .5, 1., wn);
-    if (wd > t * k) mirror = .55 + .35 * wn.y;
+    if (wd > t * k) { mirror = .55 + .35 * wn.y; blue = .7; }
     col = mix(col, mirror, fres);
   } else col = shade(p, rd, m, n, q);
 
   float wd = water(px, 0., wn);
-  if (wd > 0. && wd < t * k + .02) { vec3 wp = ro + rd * (wd / k); col = wet(wp, rd, normalize(uCam * wn)); }
+  if (wd > 0. && wd < t * k + .02) { vec3 wp = ro + rd * (wd / k); col = wet(wp, rd, normalize(uCam * wn)); blue = 1.; }
 
   col = clamp(col, 0., 1.) * (1. - .45 * uOver);
-  float s = floor(min(max(col - .02, 0.) * 3.06 + bayer(floor(px)) * .98, 3.));     // four shades: off, dim, mid, full red
-  gl_FragColor = vec4(s < .5 ? 0. : s < 1.5 ? .33 : s < 2.5 ? .66 : 1., s > 2.5 ? .1 : 0., s > 2.5 ? .06 : 0., 1.);
+  float s = floor(min(max(col - .02, 0.) * 3.06 + bayer(floor(px)) * .98, 3.));     // four shades: off, dim, mid, full
+  gl_FragColor = vec4(s / 3. * mix(vec3(1.), ${BLUE}, blue), 1.);
 }`;
 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

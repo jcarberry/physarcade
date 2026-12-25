@@ -89,6 +89,8 @@ Debug hook: `window.__crane = {sim, view, input, restart}`; `?seed=N` and `?mute
 - `create({seed, tune, toys, shape})`. `toys` = bag count. `shape = {beans, beanSize, beanMass, bagSize}`: `beans` = average number
   of balls per bag (default 4; kinds keep their relative differences and individual bags vary a little, from the seed),
   the others are multipliers (default 1). Without `shape` everything is exactly as before.
+- `extra` (0..200, default 0) makes the cabinet that much taller for upright screens: `bounds.floor`, `chuteTop` and `height` grow, the top
+  stays, the winch runs faster to match. 0 is exactly the old game. The page picks it from the shape of the stage at the start of a round.
 - `PA.CraneSim.template(kind, shape, count) -> {color, r, restSkin, lumps:[{r,m}]}`: what a bag of that kind with `count` balls
   looks like at rest. Pure and cheap, so a network client can rebuild the look of a bag from kind + count + shape.
 - **Time up = controls off.** When the round ends, the d-pad, the Grab button and the key hints grey out (#4a4a4a, no press feedback)
@@ -97,7 +99,7 @@ Debug hook: `window.__crane = {sim, view, input, restart}`; `?seed=N` and `?mute
   releases it. In versus: greyed whenever the player cannot play (time up, results, countdown, spectating).
 
 ## Squirt
-- Own look: four reds on black at about 384 x 224, Bayer dither, like a Virtual Boy. Needs WebGL 1.
+- Own look: black and three greys at about 384 x 224, Bayer dither; only the water is tinted, slightly blue. Needs WebGL 1.
 - `PA.SquirtSim.create({seed}) -> sim` (squirt/sim.js, no DOM, deterministic, 120 Hz steps). Metres, y UP, z away from the player.
   `step(dt, input)` with the usual directions plus `fire`; `gun {yaw, pitch, pressure, firing, muzzle, dir, pivot, R}`,
   `board {level, state: 'in'|'play'|'fall', soak 0..1, r, c, pivot, R, roll, tilt, turn, flash}` (R = columns right, up, away),

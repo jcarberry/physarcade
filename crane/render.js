@@ -9,7 +9,7 @@
 const PA = globalThis.PA = globalThis.PA || {};
 
 // ---------- tunables ----------
-const W = 320, H = 240;
+const W = 320, HEIGHT = 240;                    // a taller cabinet says so in sim.bounds.height
 const FONT = 'ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace';
 const WHITE = '#ffffff', DIM = '#8a8a8a', LINE = '#4a4a4a', RED = '#ff0000', GREEN = '#33ff33', GOLD = '#ffc800';
 const LUMP_SHADE = 0.85, EDGE_SHADE = 0.5;      // heavy balls and outline, as a fraction of the bag colour
@@ -265,7 +265,7 @@ function pack(css, k) {
   return v;
 }
 
-function Raster(px) {
+function Raster(px, H) {
   const mask = new Uint16Array(W * H);         // which toy owns each pixel, for clipping lumps and tracing outlines
   const CROSS = 32, xs = new Float64Array(H * CROSS), dir = new Int8Array(H * CROSS), hits = new Uint8Array(H);   // edge crossings per pixel row
   const from = new Int16Array(H), to = new Int16Array(H); let first = 0, last = -1;   // the last toy's pixels per row, where they are one unbroken span
@@ -360,8 +360,8 @@ function Raster(px) {
 }
 
 // ---------- scene ----------
-function Scene(px) {
-  const R = Raster(px), faces = new WeakMap(), loop = new Float64Array(2048), tmp = new Float64Array(64);
+function Scene(px, H = HEIGHT) {
+  const R = Raster(px, H), faces = new WeakMap(), loop = new Float64Array(2048), tmp = new Float64Array(64);
   const white = pack(WHITE), dim = pack(DIM), line = pack(LINE), black = pack('#000000');
 
   // Catmull-Rom through {x, y} points into the shared flat buffer; returns the point count
@@ -526,8 +526,13 @@ const HUB_OUT = [-4, -7, 4, -7, 8, -2, 8, 5, -8, 5, -8, -2], HUB = [-3, -6, 3, -
 function create(canvas, opts) {
   const showHud = !opts || opts.hud !== false;
   const ctx = canvas.getContext('2d');
-  const gfx = document.createElement('canvas'); gfx.width = W; gfx.height = H;
-  const g = gfx.getContext('2d'), im = g.createImageData(W, H), scene = Scene(new Uint32Array(im.data.buffer));
+  const gfx = document.createElement('canvas'), g = gfx.getContext('2d');
+  let H = 0, im, scene;
+  function setHeight(h) {
+    H = h; gfx.width = W; gfx.height = H;
+    im = g.createImageData(W, H); scene = Scene(new Uint32Array(im.data.buffer), H);
+  }
+  setHeight(HEIGHT);
   let dpr = 1, k = 1, lastScore = null, zoom = 1, fontSize = 0; const floats = [], widths = new Map();   // text width by font size and text
 
   // Whole device pixels per logical pixel when that nearly fills the room, else fractional (still unsmoothed). Fits the parent box (or the window if the parent has no height).
@@ -540,7 +545,7 @@ function create(canvas, opts) {
     if (h < 40) h = window.innerHeight - Math.max(0, p.getBoundingClientRect().top);
     k = Math.min(w * dpr / W, h * dpr / H);
     const whole = Math.floor(k + 1e-6);
-    if (whole >= k * WHOLE_FILL) k = whole;
+    if (H === HEIGHT && whole >= k * WHOLE_FILL) k = whole;                     // a tall cabinet is there to fill the screen, so it does
     canvas.width = Math.max(1, Math.floor(W * k + 1e-6)); canvas.height = Math.max(1, Math.floor(H * k + 1e-6));
     k = canvas.width / W;
     zoom = Math.min(1.35, Math.max(1, HUD_MIN * dpr / (9 * k)));
@@ -583,7 +588,8 @@ function create(canvas, opts) {
 
   function draw(sim, view) {
     const v = view || {};
-    if ((window.devicePixelRatio || 1) !== dpr) resize();
+    const tall = sim.bounds.height || HEIGHT;
+    if (tall !== H) { setHeight(tall); resize(); } else if ((window.devicePixelRatio || 1) !== dpr) resize();
     scene.draw(sim, v);
     const amp = v.shake || 0, sx = Math.round((Math.random() - 0.5) * 2 * amp), sy = Math.round((Math.random() - 0.5) * 2 * amp);
     if (k === 1 && !sx && !sy) ctx.putImageData(im, 0, 0);                     // small board at 1:1: straight to the screen
@@ -613,6 +619,6 @@ function create(canvas, opts) {
   return { draw, resize, toClient, get scale() { return k; } };
 }
 
-PA.CraneRender = { create, W, H, Scene, face: { mvcWeights, makeFace, mapFace, insideDist, faceOk, NF, EYE_N, MOUTH_N } };
+PA.CraneRender = { create, W, H: HEIGHT, Scene, face: { mvcWeights, makeFace, mapFace, insideDist, faceOk, NF, EYE_N, MOUTH_N } };
 if (typeof module !== 'undefined') module.exports = PA;
 })();

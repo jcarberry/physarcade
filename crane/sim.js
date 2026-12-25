@@ -21,12 +21,13 @@ const TUNE = {
 };
 const TICK = 1 / 240, SUB = 3, H = TICK / SUB, VMAX = 600;
 const SKIN = 1, GAP = 0.6, DIV = 2;                                    // cloth half thickness, ball to cloth, divider half width
-const B = { left: 8, right: 312, floor: 226, railY: 24, chuteLeft: 8, chuteRight: 70, chuteTop: 170 };
+const BASE = { left: 8, right: 312, floor: 226, railY: 24, chuteLeft: 8, chuteRight: 70, chuteTop: 170, height: 240 };
+const EXTRA_MAX = 200, REEL = 0.7;                                     // most a cabinet may grow; how far the winch speeds up to match (1 = same trip time)
 const CLAW = {
   mass: 10, inertia: 2400, jawInertia: 900, com: 14, hubR: 5.5, jawR: 1.5, maxOpen: 0.5,
   jaw: [[4, 3], [13, 8], [16.5, 18], [14.5, 28], [10.5, 36], [7, 43.5]],   // right jaw, shut, from hinge to tip (hub at 0,0)
 };
-const REACH = 43, WIRE_MIN = 14, SEG = 7, WIRE_MAX = B.floor - B.railY - REACH + TUNE.slackMax;
+const REACH = 43, WIRE_MIN = 14, SEG = 7;
 
 const KINDS = {
   pip:     { color: '#ffe66b', r: 12, value: 10, lumps: [{ r: 5.2, m: 0.55 }, { r: 4.8, m: 0.48 }, { r: 4.6, m: 0.42 }] },
@@ -82,6 +83,9 @@ const DECK = ['pip', 'bun', 'moss', 'blob', 'plum', 'boulder', 'bun', 'moss', 'b
 
 function create(opts) {
   opts = opts || {};
+  // extra: a taller cabinet for upright screens. The floor and chute move down, everything at the top stays.
+  const extra = Math.round(clamp(num(opts.extra, 0), 0, EXTRA_MAX)), B = Object.assign({}, BASE, { floor: BASE.floor + extra, chuteTop: BASE.chuteTop + extra, height: BASE.height + extra });
+  const travel = B.floor - B.railY - REACH, WIRE_MAX = travel + TUNE.slackMax, reel = 1 + REEL * extra / (travel - extra);
   const P = Object.assign({}, TUNE, opts.tune), rand = rng(opts.seed === undefined ? 1 : opts.seed);
   const shape = cleanShape(opts.shape), bagP = Object.assign({ skin: SKIN }, P);
   const bags = [], seen = {}, wake = () => { for (const b of bags) b.rest = 0; };      // bags[i] belongs to sim.toys[i]
@@ -93,7 +97,7 @@ function create(opts) {
   const rollCount = kind => {                                          // average as asked for, with a little variety from bag to bag
     const m = shape.beans * KINDS[kind].lumps.length / 4; return Math.floor((m < 1 ? m : m + (rand() - 0.5)) + rand());
   };
-  let ticks = 0, nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false, count = 0, edge = 6;
+  let ticks = 0, nextId = 1, deck = [], acc = 0, pull = 1, stall = 0, clinkQuiet = 0, winchV = 0, wasClosed = false, muted = false, count = 0, edge = 6, above = 0;
   let events = [];
   const emit = (type, x, y, power, toy) => { if (!muted) events.push({ type, x, y, power: clamp(power, 0, 1), toy }); };
 
@@ -127,10 +131,10 @@ function create(opts) {
   sim.spawnToy = kind => {
     if (!KINDS[kind]) kind = pickKind();
     const count = shape && rollCount(kind), r = recipe(kind, shape, count).r, a = B.chuteRight + r + edge, z = B.right - r - 3;
-    let bx = a, by = -r - 6, best = -1e9;                              // the clearest of a few random spots, away from the claw
+    let bx = a, by = above - r - 6, best = -1e9;                              // the clearest of a few random spots, away from the claw
     for (let i = 0; i < 10; i++) {
       const x = a + rand() * (z - a); let room = Math.min(60, Math.abs(x - grip.hx) - 30);
-      for (const b of bags) if (b.y0 < 40) room = Math.min(room, Math.abs(x - b.cx) - r - b.R);
+      for (const b of bags) if (b.y0 < above + 40) room = Math.min(room, Math.abs(x - b.cx) - r - b.R);
       for (const b of bags) if (Math.abs(b.cx - x) < r + b.R) room -= 4;
       if (room > best) { best = room; bx = x; }
     }
@@ -218,7 +222,7 @@ function create(opts) {
     const T = rope.top; rope.vx[T] = trolley.vx; rope.vy[T] = 0; rope.x[T] = rope.px[T] = trolley.x; rope.y[T] = rope.py[T] = B.railY;
     // winch
     const L = rope.length, loose = L - Math.hypot(trolley.x - grip.hx, B.railY - grip.hy);
-    let wv = stick ? sy * (sy > 0 ? P.winchDown : P.winchUp) : input.down && !input.up ? P.winchDown : input.up && !input.down ? -P.winchUp : 0;
+    let wv = reel * (stick ? sy * (sy > 0 ? P.winchDown : P.winchUp) : input.down && !input.up ? P.winchDown : input.up && !input.down ? -P.winchUp : 0);
     if (wv > 0 && (loose > P.slackMax || L >= WIRE_MAX || (grip.hx < B.chuteRight && grip.hy > B.floor - REACH))) wv = 0;
     if (wv < 0 && loose > 1) wv *= 1.6;                                // an unloaded winch runs faster
     if (wv < 0) wv *= clamp((P.winchMaxPull - pull) * 2, 0, 1);
@@ -324,19 +328,19 @@ function create(opts) {
   sim._ = { rope, grip, bags, place };                                 // for tests
 
   // start with a settled pile
-  muted = true; refresh();
+  muted = true; refresh(); above = extra;                              // first toys drop from the usual height, however tall the cabinet
   const n = opts.toys === undefined ? 8 : opts.toys;
   const first = Array.from({ length: n }, pickKind).sort((a, b) => KINDS[b].r - KINDS[a].r);      // big ones at the bottom
   for (let i = 0; i < n; i++) {
     edge = n <= 12 || i < 6 ? 6 : 120;                              // heap the upper layers away from the divider, or they roll into the chute
     sim.spawnToy(first[i]); for (let k = 0; k < 60; k++) tick(NONE);
   }
-  edge = 6;
+  edge = 6; above = 0;
   if (n && opts.settle !== false) for (let k = 0; k < 480; k++) tick(NONE);
   muted = false; acc = 0; sync();
   return sim;
 }
 
-PA.CraneSim = { create, template, KINDS, TUNE, CLAW };
+PA.CraneSim = { create, template, KINDS, TUNE, CLAW, EXTRA_MAX };
 if (typeof module !== 'undefined') module.exports = PA;
 })();

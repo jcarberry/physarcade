@@ -91,6 +91,8 @@ function createGame(env) {
   }
 
   // The player changed a setting. Tunables act at once; a pile that nobody has touched yet is simply rebuilt.
+  // The room for the picture changed. An untouched pile is rebuilt to fit; a running round keeps its cabinet.
+  function refit() { if (view.state === 'ready') setUp(); }
   function applySettings(late) {
     const playing = view.state === 'play';
     Object.assign(sim.tune, env.settings.tune());
@@ -202,7 +204,7 @@ function createGame(env) {
   }
 
   restart();
-  return { get sim() { return sim; }, input, view, restart, applySettings, update, keydown, keyup, press, release, pad, toggle, blur };
+  return { get sim() { return sim; }, input, view, restart, refit, applySettings, update, keydown, keyup, press, release, pad, toggle, blur };
 }
 
 // ---------- page wiring ----------
@@ -215,14 +217,23 @@ function boot() {
   const seed = q.has('seed') ? Number(q.get('seed')) || 0 : null;
   const audio = PA.Audio;
   const settings = PA.CraneSettings.create(storage);
+  // How much taller than 4:3 the cabinet must be to fill the stage, in steps so that a sliding address bar does not rebuild it.
+  // The open settings panel only borrows its room, so the last answer stands meanwhile.
+  let extra = 0;
+  function measure() {
+    const box = cv.parentElement, w = box ? box.clientWidth : 0;
+    if (w && !document.documentElement.classList.contains('panel')) extra = Math.max(0, Math.min(PA.CraneSim.EXTRA_MAX, Math.floor((box.clientHeight / w * PA.CraneRender.W - PA.CraneRender.H) / 8) * 8));
+    return extra;
+  }
+  let built = 0, fitTimer = 0;
   const env = {
-    makeSim: s => PA.CraneSim.create(settings.simOptions(s)), settings, combo: PA.Combo.create(), paused: false, seed, kinds: PA.CraneSim.KINDS, audio, storage,
+    makeSim: s => PA.CraneSim.create(Object.assign(settings.simOptions(s), { extra: built = measure() })), settings, combo: PA.Combo.create(), paused: false, seed, kinds: PA.CraneSim.KINDS, audio, storage,
     mute: q.has('mute'), touch: coarse, quit: () => { location.href = MENU_URL; }
   };
-  const game = createGame(env);
   // touch layout: from the start on phones, or at the first touch on a hybrid laptop
   const useTouch = () => { env.touch = true; document.documentElement.classList.add('touch'); };
   if (coarse) useTouch();
+  const game = createGame(env);                  // after the layout is known: the cabinet is built to fit it
   const renderer = PA.CraneRender.create(cv);
   const unlock = () => { if (audio) audio.unlock(); };
 
@@ -233,7 +244,7 @@ function boot() {
     if (on && !sheet) sheet = PA.CraneSettings.panel($('panel'), settings, () => openSettings(false));
     root.classList.toggle('panel', on); openBtn.classList.toggle('on', on);
     env.paused = on && env.touch;                // the panel covers the pad there, so the clock waits
-    game.blur(); renderer.resize();
+    game.blur(); fit();
   }
   const count = () => { openBtn.textContent = settings.count ? 'Settings (' + settings.count + ')' : 'Settings'; };
   settings.onChange(late => {
@@ -258,7 +269,7 @@ function boot() {
   for (const n of ['pointerdown', 'pointerup', 'click']) window.addEventListener(n, unlock);   // iOS only allows sound once a touch ends
   window.addEventListener('blur', () => game.blur());
   cv.addEventListener('pointerdown', e => { 
-    if (e.pointerType === 'touch' && !env.touch) { useTouch(); env.paused = root.classList.contains('panel'); renderer.resize(); return; }   // this tap only brings up the buttons
+    if (e.pointerType === 'touch' && !env.touch) { useTouch(); env.paused = root.classList.contains('panel'); fit(); return; }   // this tap only brings up the buttons
     if (e.button === 0) game.toggle();           // click or tap the game itself, with any finger: a thumb is usually on the pad
   });
   for (const el of [cv, $('padL'), $('padR')]) el.addEventListener('contextmenu', e => e.preventDefault());   // long press must not open a menu
@@ -272,7 +283,11 @@ function boot() {
   $('t-new').addEventListener('click', () => game.restart());
   $('t-new').addEventListener('pointerdown', e => { if (e.isPrimary === false) game.restart(); });   // only the first finger ever gets a click
 
-  window.addEventListener('resize', () => renderer.resize());
+  const fit = () => {
+    renderer.resize();
+    clearTimeout(fitTimer); fitTimer = setTimeout(() => { if (measure() !== built) game.refit(); }, 150);
+  };
+  window.addEventListener('resize', fit);
   renderer.resize();
 
   window.__crane = { get sim() { return game.sim; }, input: game.input, view: game.view, restart: game.restart, settings, combo: env.combo };

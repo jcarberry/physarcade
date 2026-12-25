@@ -234,7 +234,7 @@ const tests = {
     let raf, now = 0, draws = 0, sim, unlocked = 0;
     const location = { search: '?seed=5&mute', href: '' };
     const ctx = {
-      console, location, URLSearchParams, performance: { now: () => now }, requestAnimationFrame: f => { raf = f; },
+      console, setTimeout, clearTimeout, location, URLSearchParams, performance: { now: () => now }, requestAnimationFrame: f => { raf = f; },
       document: { getElementById: id => els[id] || null, hidden: false, documentElement: { classList: page }, ...target(docL) },
       PA: {
         CraneSim: { KINDS, TUNE: {}, create: o => (sim = stubSim(o.seed)) },
