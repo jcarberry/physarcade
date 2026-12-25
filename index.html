@@ -29,14 +29,15 @@
   <p>Old games, new weight.</p>
   <ul id="list"></ul>
   <p id="help">Arrows or W S to choose, Enter or click to play</p>
-  <noscript><a href="crane/index.html" style="color:#fff">Crane</a></noscript>
+  <noscript><a href="crane/index.html" style="color:#fff">Crane</a> <a href="squirt/index.html" style="color:#fff">Squirt</a></noscript>
 </main>
 <script>
 (() => {
 'use strict';
 // one entry per game folder; bestKey is where that game saves its best score
 const GAMES = [
-  { name: 'Crane', blurb: 'Real wire. Real grip. Lumpy friends.', href: 'crane/index.html', bestKey: 'physarcade.crane.best' }
+  { name: 'Crane', blurb: 'Real wire. Real grip. Lumpy friends.', href: 'crane/index.html', bestKey: 'physarcade.crane.best' },
+  { name: 'Squirt', blurb: 'Real water. Moving target. Mind your pressure.', href: 'squirt/index.html', bestKey: 'physarcade.squirt.best' }
 ];
 
 const list = document.getElementById('list');

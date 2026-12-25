@@ -12,6 +12,9 @@
     // wave, base Hz, Hz added at full level, lowpass Hz, peak gain
     trolley: { type: 'sawtooth', f: 48, df: 34, cut: 320, gain: 0.07 },
     winch: { type: 'square', f: 82, df: 55, cut: 520, gain: 0.045 },
+    // looped noise: here f and df move a bandpass instead of a pitch
+    spray: { type: 'noise', f: 1500, df: 2300, q: 0.6, gain: 0.11 },
+    patter: { type: 'noise', f: 420, df: 500, q: 0.9, gain: 0.22 },
   };
   const MOTOR_TAU = 0.04;      // smoothing time constant: no clicks on start or stop
 
@@ -195,11 +198,19 @@
       let m = motors[kind];
       if (!m) {
         if (!l) return;
-        const o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = spec.type; o.frequency.value = spec.f;
+        const g = ctx.createGain();
+        let o, src;                                // o: whatever carries the frequency
         g.gain.value = 0;
-        o.connect(filter('lowpass', spec.cut, 0.8, g)); g.connect(bus);
-        o.start();
+        if (spec.type === 'noise') {
+          src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
+          src.connect(o = filter('bandpass', spec.f, spec.q, g));
+        } else {
+          src = o = ctx.createOscillator();
+          o.type = spec.type; o.frequency.value = spec.f;
+          o.connect(filter('lowpass', spec.cut, 0.8, g));
+        }
+        g.connect(bus);
+        src.start();
         m = motors[kind] = { o, g, level: 0 };
       }
       // called every frame: only schedule real changes so automation events do not pile up

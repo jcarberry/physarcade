@@ -79,17 +79,31 @@ Debug hook: `window.__crane = {sim, view, input, restart}`; `?seed=N` and `?mute
 ## Analog control and bag recipes (added)
 - `input` may also carry `x` and `y`, floats -1..1 (x right, y down = pay out). The wanted trolley / winch speed scales with them.
   When either is non-zero they replace the four booleans; keyboards keep using the booleans. NaN or missing = 0.
-- `PA.Stick.create(el, onMove) -> {x, y, release()}` in `shared/stick.js`: a round analog thumb stick for touch, used by every game.
+- `PA.Stick.create(el, onMove) -> {x, y, release()}` in `shared/stick.js`: a round analog thumb stick for touch. No game uses it at the moment; the d-pad below took its place.
   `el` is a touch area; the ring sits in it at rest and re-centres under the thumb wherever it lands in the area. `onMove(x, y)`.
   Radial clamp, small dead zone, gentle curve for fine control, and a light axis assist so that a mostly-down push does not drift
   the trolley. Survives extra fingers, pointercancel, blur and rotation. Drawn in the pixel style: white 1-bit ring, solid knob.
-- On touch: stick under the left thumb = trolley and wire. One big round Grab / Drop button under the right thumb. No arrow buttons.
+- `PA.Dpad.create(el, onMove, {fg, rest, off}?)` in `shared/dpad.js`: the d-pad every game uses on touch. Same interface as the stick, but x and y
+  are -1, 0 or 1. Fixed in the middle of `el`; the thumb may slide between arms, diagonals are narrow. `PA.Dpad.disc(svg)` draws the round action button.
+- On touch: d-pad under the left thumb = trolley and wire. One big round Grab / Drop button under the right thumb.
 - `create({seed, tune, toys, shape})`. `toys` = bag count. `shape = {beans, beanSize, beanMass, bagSize}`: `beans` = average number
   of balls per bag (default 4; kinds keep their relative differences and individual bags vary a little, from the seed),
   the others are multipliers (default 1). Without `shape` everything is exactly as before.
 - `PA.CraneSim.template(kind, shape, count) -> {color, r, restSkin, lumps:[{r,m}]}`: what a bag of that kind with `count` balls
   looks like at rest. Pure and cheap, so a network client can rebuild the look of a bag from kind + count + shape.
-- **Time up = controls off.** When the round ends, the stick, the Grab button and the key hints grey out (#4a4a4a, no press feedback)
-  and game input is ignored: keys, taps and stick. A held direction is released; the claw stays as it was, so a carried toy just hangs.
-  Only New round / R, Menu / Esc and mute work. They light up again for the next round. `stick.enabled = false` greys out a stick and
+- **Time up = controls off.** When the round ends, the d-pad, the Grab button and the key hints grey out (#4a4a4a, no press feedback)
+  and game input is ignored: keys, taps and pad. A held direction is released; the claw stays as it was, so a carried toy just hangs.
+  Only New round / R, Menu / Esc and mute work. They light up again for the next round. `enabled = false` greys out a pad or stick and
   releases it. In versus: greyed whenever the player cannot play (time up, results, countdown, spectating).
+
+## Squirt
+- Own look: four reds on black at about 384 x 224, Bayer dither, like a Virtual Boy. Needs WebGL 1.
+- `PA.SquirtSim.create({seed}) -> sim` (squirt/sim.js, no DOM, deterministic, 120 Hz steps). Metres, y UP, z away from the player.
+  `step(dt, input)` with the usual directions plus `fire`; `gun {yaw, pitch, pressure, firing, muzzle, dir, pivot, R}`,
+  `board {level, state: 'in'|'play'|'fall', soak 0..1, r, c, pivot, R, roll, tilt, turn, flash}` (R = columns right, up, away),
+  particles in `x y z vx vy vz life dens where` up to `count`, `ripples [{x, z, t}]`,
+  `drainEvents()` -> `{type: 'hit', ring 0 = bull .. 3}` once per parcel of water, `{type: 'down', level}`.
+- `PA.SquirtRender.create(canvas) -> {ok, draw(sim, view), resize()}` (squirt/render.js). Rays in the fragment shader; the water surface is
+  blended from the particles on the cpu and handed over as a depth + normal texture, second half its mirror image in the floor.
+- `PA.Audio.motor` also knows 'spray' and 'patter' (looped noise).
+- Debug hook: `window.__squirt = {sim, view, input, restart, update}`; `?seed=N` and `?mute` url params.

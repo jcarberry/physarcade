@@ -45,7 +45,7 @@ function createGame(env) {
   try { savedBest = Math.max(0, Math.floor(Number(env.storage.getItem(BEST_KEY)) || 0)); } catch (e) {}
   const saveBest = () => { try { env.storage.setItem(BEST_KEY, String(savedBest)); } catch (e) {} };
 
-  const idleMessage = () => view.state === 'ready' ? (env.touch ? 'Move the stick to start' : 'Move to start')
+  const idleMessage = () => view.state === 'ready' ? (env.touch ? 'Use the pad to start' : 'Move to start')
     : view.state === 'over' ? (reached ? 'Reached ' + goal + ' in ' + reached + '! ' : view.score > startBest ? 'New best ' + view.score + '! ' : 'Time up! ') + (env.touch ? 'Tap New round' : 'Press R') : '';
   const say = text => { view.message = text; msgT = MSG_TIME; };
 
@@ -53,10 +53,10 @@ function createGame(env) {
     for (const d of DIRS) input[d] = false;
     for (const d of held.values()) input[d] = true;
   }
-  // nothing held, stick centred; the claw stays as it is
+  // nothing held, pad centred; the claw stays as it is
   function letGo() {
     held.clear(); sync(); input.x = input.y = 0;
-    if (env.releaseStick) env.releaseStick();
+    if (env.releasePad) env.releasePad();
   }
   function restart() {
     // a fixed ?seed replays the same pile; otherwise every round gets a new one
@@ -104,7 +104,7 @@ function createGame(env) {
   // once time is up the crane takes no orders until the next round
   const off = () => view.state === 'over';
   function press(dir, source) { if (off()) return; held.set(source, dir); sync(); start(); }
-  function stick(x, y) {
+  function pad(x, y) {
     if (off()) return;
     input.x = x || 0; input.y = y || 0;           // NaN counts as centred
     if (input.x || input.y) start();
@@ -202,26 +202,10 @@ function createGame(env) {
   }
 
   restart();
-  return { get sim() { return sim; }, input, view, restart, applySettings, update, keydown, keyup, press, release, stick, toggle, blur };
+  return { get sim() { return sim; }, input, view, restart, applySettings, update, keydown, keyup, press, release, pad, toggle, blur };
 }
 
 // ---------- page wiring ----------
-// The round Grab button in chunky pixels: an SVG of row spans, coloured by css (currentColor).
-const ART = 40;                                  // art pixels across
-function pixelDisc(svg) {
-  const rows = (r, inner) => {
-    let d = '';
-    for (let y = 0; y < ART; y++) {
-      const dy = y + 0.5 - ART / 2, a = Math.round(Math.sqrt(Math.max(0, r * r - dy * dy))), b = Math.round(Math.sqrt(Math.max(0, inner * inner - dy * dy)));
-      const span = (from, to) => { if (to > from) d += 'M' + (ART / 2 + from) + ' ' + y + 'h' + (to - from) + 'v1h' + (from - to) + 'z'; };
-      if (b) { span(-a, -b); span(b, a); } else span(-a, a);
-    }
-    return d;
-  };
-  svg.setAttribute('viewBox', '0 0 ' + ART + ' ' + ART);
-  svg.innerHTML = '<path class="fill" d="' + rows(ART / 2, 0) + '"/><path class="ring" d="' + rows(ART / 2, ART / 2 - 1.5) + '"/>';
-}
-
 function boot() {
   const $ = id => document.getElementById(id);
   const cv = $('cv'), q = new URLSearchParams(location.search);
@@ -248,7 +232,7 @@ function boot() {
   function openSettings(on) {
     if (on && !sheet) sheet = PA.CraneSettings.panel($('panel'), settings, () => openSettings(false));
     root.classList.toggle('panel', on); openBtn.classList.toggle('on', on);
-    env.paused = on && env.touch;                // the panel covers the stick there, so the clock waits
+    env.paused = on && env.touch;                // the panel covers the pad there, so the clock waits
     game.blur(); renderer.resize();
   }
   const count = () => { openBtn.textContent = settings.count ? 'Settings (' + settings.count + ')' : 'Settings'; };
@@ -275,14 +259,14 @@ function boot() {
   window.addEventListener('blur', () => game.blur());
   cv.addEventListener('pointerdown', e => { 
     if (e.pointerType === 'touch' && !env.touch) { useTouch(); env.paused = root.classList.contains('panel'); renderer.resize(); return; }   // this tap only brings up the buttons
-    if (e.button === 0) game.toggle();           // click or tap the game itself, with any finger: a thumb is usually on the stick
+    if (e.button === 0) game.toggle();           // click or tap the game itself, with any finger: a thumb is usually on the pad
   });
   for (const el of [cv, $('padL'), $('padR')]) el.addEventListener('contextmenu', e => e.preventDefault());   // long press must not open a menu
 
-  const stick = PA.Stick.create($('stick'), game.stick);
-  env.releaseStick = stick.release;
+  const dpad = PA.Dpad.create($('dpad'), game.pad);
+  env.releasePad = dpad.release;
   const grab = $('t-grab'), label = $('t-label');
-  pixelDisc($('t-art'));
+  PA.Dpad.disc($('t-art'));
   grab.addEventListener('pointerdown', e => { e.preventDefault(); if (!grab.disabled) grab.classList.add('on'); game.toggle(); });
   for (const n of ['pointerup', 'pointercancel', 'pointerleave']) grab.addEventListener(n, () => grab.classList.remove('on'));
   $('t-new').addEventListener('click', () => game.restart());
@@ -297,7 +281,7 @@ function boot() {
   function greyOut() {                                                       // time up: show that the controls are dead
     off = game.view.state === 'over';
     document.documentElement.classList.toggle('over', off);
-    stick.enabled = !off; grab.disabled = off;
+    dpad.enabled = !off; grab.disabled = off;
     if (off) grab.classList.remove('on');
   }
 

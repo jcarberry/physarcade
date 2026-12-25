@@ -120,25 +120,25 @@ const tests = {
     assert.strictEqual(game.view.score, 0);
     assert.strictEqual(game.view.state, 'over');
   },
-  'the stick starts the round, restart and blur release it'() {
+  'the pad starts the round, restart and blur release it'() {
     let released = 0;
-    const { game } = setup({ releaseStick: () => released++ });
-    game.stick(0, 0); game.stick(NaN, undefined);
-    assert.strictEqual(game.view.state, 'ready', 'a centred stick is not a first input');
-    game.stick(0.2, 0);
+    const { game } = setup({ releasePad: () => released++ });
+    game.pad(0, 0); game.pad(NaN, undefined);
+    assert.strictEqual(game.view.state, 'ready', 'a centred pad is not a first input');
+    game.pad(0.2, 0);
     assert.strictEqual(game.view.state, 'play');
     game.update(0.05);
     assert.deepStrictEqual([game.sim.lastInput.x, game.sim.lastInput.y], [0.2, 0]);
     const n = released;
     game.blur();
     assert.deepStrictEqual([game.input.x, game.input.y, released], [0, 0, n + 1]);
-    game.stick(0, 1); game.restart();
+    game.pad(0, 1); game.restart();
     assert.deepStrictEqual([game.input.x, game.input.y, released], [0, 0, n + 2]);
   },
   'time up: controls are dead, the claw keeps its grip, restart revives them'() {
     let quit = 0;
     const { game, motors, audio } = setup({ quit: () => quit++ });
-    game.toggle(); game.press('left', 'p'); game.stick(1, 1); game.keydown(key('KeyS'));
+    game.toggle(); game.press('left', 'p'); game.pad(1, 1); game.keydown(key('KeyS'));
     run(game, G.ROUND_TIME + 1);
     const dead = { left: false, right: false, up: false, down: false, closed: true, x: 0, y: 0 };
     assert.deepStrictEqual(game.input, dead, 'held things are released, the claw stays shut');
@@ -146,7 +146,7 @@ const tests = {
       assert.strictEqual(game.keydown(key(code)), true, 'the page must still not scroll');
       game.keydown(key(code, { repeat: true }));
     }
-    game.toggle(); game.press('right', 'q'); game.stick(-1, 1); run(game, 1);
+    game.toggle(); game.press('right', 'q'); game.pad(-1, 1); run(game, 1);
     assert.deepStrictEqual(game.input, dead);
     assert.deepStrictEqual(game.sim.lastInput, dead);
     assert.strictEqual(motors.winch, 0);
@@ -156,7 +156,7 @@ const tests = {
     assert.strictEqual(quit, 1);
     game.keydown(key('KeyR'));
     assert.strictEqual(game.view.state, 'ready');
-    game.stick(1, 0);
+    game.pad(1, 0);
     assert.deepStrictEqual([game.view.state, game.input.x], ['play', 1]);
   },
   'best score persists and survives broken storage'() {
@@ -227,9 +227,9 @@ const tests = {
     const fire = (L, n, e = {}) => (L[n] || []).forEach(f => f(e));
     const classes = () => { const s = new Set(); return { s, add: c => s.add(c), remove: c => s.delete(c), contains: c => s.has(c), toggle: (c, on) => on ? s.add(c) : s.delete(c) }; };
     const el = () => { const L = {}; return { L, textContent: '', classList: classes(), setAttribute() {}, ...target(L) }; };
-    for (const id of ['cv', 'padL', 'padR', 'stick', 't-grab', 't-art', 't-label', 't-new', 'settings', 'panel']) els[id] = el();
+    for (const id of ['cv', 'padL', 'padR', 'dpad', 't-grab', 't-art', 't-label', 't-new', 'settings', 'panel']) els[id] = el();
     let move, releases = 0;
-    const stick = { enabled: true, release: () => { releases++; move(0, 0); } };
+    const dpad = { enabled: true, release: () => { releases++; move(0, 0); } };
     const page = classes();
     let raf, now = 0, draws = 0, sim, unlocked = 0;
     const location = { search: '?seed=5&mute', href: '' };
@@ -239,7 +239,7 @@ const tests = {
       PA: {
         CraneSim: { KINDS, TUNE: {}, create: o => (sim = stubSim(o.seed)) },
         CraneRender: { create: () => ({ draw: () => draws++, resize() {} }) },
-        Stick: { create: (where, f) => { assert.strictEqual(where, els.stick); move = f; return stick; } },
+        Dpad: { disc() {}, create: (where, f) => { assert.strictEqual(where, els.dpad); move = f; return dpad; } },
         Audio: { muted: false, play() {}, motor() {}, unlock: () => unlocked++ },
       },
     };
@@ -258,7 +258,7 @@ const tests = {
     const tap = isPrimary => fire(els.cv.L, 'pointerdown', { pointerType: 'touch', button: 0, isPrimary });
     tap(true); assert.deepStrictEqual([hook.input.closed, page.s.has('touch')], [false, true], 'first touch only brings up the buttons');
     tap(true); assert.strictEqual(hook.input.closed, true, 'then a tap on the game works the claw');
-    tap(false); assert.strictEqual(hook.input.closed, false, 'also with a thumb already on the stick'); tap(false);
+    tap(false); assert.strictEqual(hook.input.closed, false, 'also with a thumb already on the pad'); tap(false);
     fire(winL, 'blur');
     assert.strictEqual(hook.input.down, false);
     move(0.5, -1);
@@ -281,17 +281,17 @@ const tests = {
     assert.strictEqual(draws, 2);
     assert.strictEqual(els['t-label'].textContent, 'Drop');
     hook.view.time = 0.01; frame();
-    assert.deepStrictEqual([page.s.has('over'), stick.enabled, els['t-grab'].disabled], [true, false, true]);
+    assert.deepStrictEqual([page.s.has('over'), dpad.enabled, els['t-grab'].disabled], [true, false, true]);
     fire(els['t-new'].L, 'click');
     assert.strictEqual(hook.view.state, 'ready');
     assert.strictEqual(hook.sim, sim);
     frame();
-    assert.deepStrictEqual([page.s.has('over'), stick.enabled, els['t-grab'].disabled], [false, true, false]);
+    assert.deepStrictEqual([page.s.has('over'), dpad.enabled, els['t-grab'].disabled], [false, true, false]);
     fire(winL, 'keydown', ev('Escape'));
     assert.strictEqual(location.href, '../index.html');
   },
   'hosting: relative urls, files exist with exact case, one entry per game'() {
-    for (const page of ['index.html', 'crane/index.html']) {
+    for (const page of ['index.html', 'crane/index.html', 'squirt/index.html']) {
       const html = fs.readFileSync(path.join(root, page), 'utf8');
       const urls = [...html.matchAll(/(?:src|href)\s*[=:]\s*["']([^"']+)["']/g)].map(m => m[1]);
       assert.ok(urls.length);

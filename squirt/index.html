@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Squirt - Physics Arcade</title>
+<style>
+  :root { --fg:#ff1a10; --dim:#d01810; --line:#540000; }
+  * { box-sizing:border-box; border-radius:0; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#000; color:var(--fg);
+    font:14px/1.5 ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; user-select:none; -webkit-user-select:none; touch-action:none; }
+  #app { display:flex; flex-direction:column; height:100%; height:100dvh; }
+  #stage { flex:1; position:relative; min-height:0; overflow:hidden; }
+  canvas { position:absolute; left:0; top:0; display:block; touch-action:none; image-rendering:pixelated; }
+  #hud { position:absolute; inset:0; padding:8px 12px; pointer-events:none; }
+  #top { display:grid; grid-template-columns:1fr auto 1fr; align-items:baseline; }
+  #score, #time { font-size:24px; line-height:1.2; } #best { text-align:right; color:var(--dim); }
+  #gauge { width:120px; margin:4px auto 0; border:1px solid var(--dim); padding:1px; }
+  #press { height:4px; background:var(--fg); }
+  #msg { text-align:center; margin-top:8px; font-size:16px; } #msg:not(:empty)::before { content:"> "; }
+  button, a.btn { font:inherit; color:var(--fg); background:#000; border:0; padding:0 4px; cursor:pointer; text-decoration:none; touch-action:none; }
+  button::before, a.btn::before { content:"[ "; color:var(--dim); }
+  button::after, a.btn::after { content:" ]"; color:var(--dim); }
+  #help { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:0 16px; color:var(--dim); font-size:12px; padding:6px 8px; border-top:1px solid var(--line); }
+  #help b { color:var(--fg); font-weight:400; }
+  #help a { font-size:12px; }
+  /* Touch: d-pad under the left thumb, Fire under the right. Upright they sit below the game, sideways beside it. */
+  .pad { display:none; }
+  .touch .pad { display:flex; min-width:0; min-height:0; touch-action:none; }
+  .touch .keys { display:none; }
+  .touch #app { display:grid; grid-template:"stage stage" minmax(0,1fr) "l r" clamp(150px, 27vh, 220px) "help help" auto / minmax(0,1fr) minmax(0,1fr); }
+  .touch #stage { grid-area:stage; }
+  .touch #help { grid-area:help; font-size:14px; }
+  .touch #help a, .touch #help button { font-size:14px; padding:6px 4px; }
+  #padL { grid-area:l; align-items:flex-end; }
+  #dpad { width:100%; height:100%; }
+  #padR { grid-area:r; align-items:center; justify-content:center; }
+  #t-fire { position:relative; width:min(128px, 100% - 16px); aspect-ratio:1; padding:0; border-radius:50%; font-size:20px; -webkit-touch-callout:none; }
+  #t-fire::before, #t-fire::after { content:none; }
+  #t-art { position:absolute; inset:0; width:100%; height:100%; fill:currentColor; }
+  #t-art .fill { display:none; }
+  #t-label { position:relative; }
+  #t-fire.on #t-art .fill { display:inline; }
+  #t-fire.on #t-label { color:#000; }
+  #t-new { display:none; } .touch #t-new { display:inline; }
+  /* time up: everything that no longer does anything goes dark */
+  #t-fire:disabled { color:var(--line); cursor:default; }
+  .over .keys.act, .over #help .keys.act b { color:var(--line); }
+  @media (orientation:landscape) {
+    .touch #app { grid-template:"l stage r" minmax(0,1fr) "help help help" auto / clamp(132px, 22vw, 200px) minmax(0,1fr) clamp(132px, 22vw, 200px); }
+    .touch #help { padding:0 8px; }
+    #dpad { height:78%; }
+    #padR { align-items:flex-end; padding-bottom:12%; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><canvas id="cv"></canvas>
+    <div id="hud"><div id="top"><span id="score">0</span><span id="time">60</span><span id="best"></span></div>
+      <div id="gauge" role="img" aria-label="Water pressure"><div id="press"></div></div><div id="msg"></div></div>
+  </div>
+  <div id="padL" class="pad"><div id="dpad" aria-label="Aim"></div></div>
+  <div id="padR" class="pad"><button id="t-fire"><svg id="t-art" aria-hidden="true"></svg><span id="t-label">Fire</span></button></div>
+  <div id="help">
+    <span class="keys act"><b>W A S D</b> aim</span><span class="keys act"><b>Space</b> / <b>click</b> hold to fire</span><span class="keys"><b>R</b> new round</span><span class="keys"><b>M</b> mute</span>
+    <button id="t-new">New round</button>
+    <span><a class="btn" href="../index.html">Menu</a><span class="keys"> Esc</span></span>
+  </div>
+</div>
+<script src="sim.js"></script>
+<script src="render.js"></script>
+<script src="../shared/audio.js"></script>
+<script src="../shared/dpad.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
